@@ -256,4 +256,4 @@ Thumbs.db
 *.npy
 *.bin
 *.safetensors
-models/
+/models/
