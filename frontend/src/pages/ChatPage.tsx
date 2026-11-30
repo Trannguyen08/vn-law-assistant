@@ -9,6 +9,7 @@ import {
   Landmark,
   LogOut,
   MessageSquare,
+  PanelLeft,
   Plus,
   Scale,
   Send,
@@ -200,6 +201,7 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false)
   const [selectedDomain, setSelectedDomain] = useState('')
   const [selectedDocId, setSelectedDocId] = useState('')
+  const [sidebarOpen, setSidebarOpen] = useState(true)
   const [viewer, setViewer] = useState<ViewerState | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -393,139 +395,58 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-gradient-to-b from-slate-50 to-slate-100">
-      {/* Header */}
-      <header className="bg-white/95 backdrop-blur border-b border-slate-200 px-6 py-3.5 flex items-center justify-between sticky top-0 z-20 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-700 to-indigo-800 flex items-center justify-center shadow">
-            <Scale className="w-5 h-5 text-white" />
+    <div className="h-screen flex overflow-hidden bg-slate-50 text-slate-900">
+      {/* Left Sidebar — Full height app rail */}
+      <aside
+        className={`${
+          sidebarOpen ? 'w-72' : 'w-0 overflow-hidden border-r-0'
+        } shrink-0 bg-white border-r border-slate-200 flex flex-col transition-all duration-200`}
+      >
+        {/* Brand header inside sidebar */}
+        <div className="h-14 px-4 border-b border-slate-200 flex items-center gap-2.5 shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-700 to-indigo-800 flex items-center justify-center shadow-sm shrink-0">
+            <Scale className="w-4 h-4 text-white" />
           </div>
-          <div>
-            <h1 className="font-bold text-slate-900 text-lg leading-tight">
-              LegalVN — Trợ lý Tra cứu Pháp luật Việt Nam
-            </h1>
-            <p className="text-xs text-slate-500">
-              {info?.has_data
-                ? `${info.total_documents} văn bản • ${info.total_chunks} đoạn luật • Trích dẫn & Highlight trực tiếp trên văn bản Quốc hội`
-                : 'Chưa có dữ liệu pháp luật được lập chỉ mục'}
-            </p>
+          <div className="min-w-0">
+            <h1 className="font-bold text-slate-900 text-sm leading-tight truncate">LegalVN</h1>
+            <p className="text-[11px] text-slate-500 truncate">Trợ lý Tra cứu Pháp luật</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {authReady && (
-            user ? (
-              <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                {user.avatar_url ? (
-                  <img
-                    src={user.avatar_url}
-                    alt={user.name}
-                    className="w-6 h-6 rounded-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
-                    {(user.name || user.email).charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <span className="text-xs font-medium text-slate-700 hidden sm:inline max-w-[140px] truncate">
-                  {user.name || user.email}
-                </span>
-                <button
-                  onClick={handleLogout}
-                  title="Đăng xuất"
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-600 transition px-1.5 py-0.5 rounded hover:bg-red-50"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Đăng xuất</span>
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={startGoogleLogin}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium hover:bg-slate-50 hover:border-slate-400 transition shadow-sm"
-              >
-                <GoogleIcon />
-                Đăng nhập với Google
-              </button>
-            )
-          )}
-          <Link
-            to="/admin"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition"
-          >
-            <Settings className="w-4 h-4" />
-            Trang Quản trị
-          </Link>
-        </div>
-      </header>
 
-      {/* Disclaimer */}
-      <div className="bg-amber-50 border-b border-amber-200 px-6 py-2 text-xs text-amber-900 flex items-center gap-2 justify-center">
-        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-        <span>
-          <strong>Lưu ý:</strong> Thông tin chỉ mang tính tham khảo, không thay thế tư vấn pháp lý chuyên nghiệp.
-        </span>
-      </div>
-
-      {/* Filters bar */}
-      <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center gap-3 justify-center">
-        <select
-          value={selectedDomain}
-          onChange={(e) => setSelectedDomain(e.target.value)}
-          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
-        >
-          <option value="">Tất cả lĩnh vực</option>
-          {(info?.domains || []).map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={selectedDocId}
-          onChange={(e) => setSelectedDocId(e.target.value)}
-          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white max-w-sm"
-        >
-          <option value="">Tất cả văn bản luật</option>
-          {(info?.documents || []).map((doc) => (
-            <option key={doc.id} value={doc.id}>
-              {doc.ten} {doc.so_hieu ? `(${doc.so_hieu})` : ''}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Main Workspace: Sidebar Lịch sử trò chuyện + Chat Area */}
-      <div className="flex-1 flex max-w-7xl w-full mx-auto">
-        {/* Sidebar lưu phiên trò chuyện */}
-        <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white/80 p-3 gap-2">
+        {/* New Chat button */}
+        <div className="p-3 shrink-0">
           <button
             onClick={handleNewChat}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition shadow-sm"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition shadow-sm"
           >
             <Plus className="w-4 h-4" />
             Cuộc trò chuyện mới
           </button>
+        </div>
 
+        {/* Saved Sessions list */}
+        <div className="flex-1 overflow-y-auto px-3 pb-3">
           {user ? (
-            <div className="flex-1 overflow-y-auto space-y-1 mt-1">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-2 py-1">
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-2 py-1.5">
                 Lịch sử đã lưu ({sessions.length})
               </div>
               {sessions.length === 0 ? (
-                <p className="text-xs text-slate-500 px-2 py-2">
-                  Chưa có phiên trò chuyện nào. Hãy đặt câu hỏi để tự động lưu.
-                </p>
+                <div className="px-2.5 py-4 text-center rounded-xl bg-slate-50 border border-dashed border-slate-200">
+                  <MessageSquare className="w-5 h-5 text-slate-300 mx-auto mb-1.5" />
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Chưa có phiên trò chuyện nào. Hãy đặt câu hỏi để tự động lưu.
+                  </p>
+                </div>
               ) : (
                 sessions.map((s) => (
                   <div
                     key={s.id}
                     onClick={() => handleSelectSession(s.id)}
-                    className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg cursor-pointer text-xs transition ${
+                    className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer text-xs transition ${
                       activeSessionId === s.id
                         ? 'bg-blue-50 text-blue-900 font-semibold border border-blue-200'
-                        : 'text-slate-700 hover:bg-slate-100'
+                        : 'text-slate-700 hover:bg-slate-100 border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -535,7 +456,7 @@ export default function ChatPage() {
                     <button
                       onClick={(e) => handleDeleteSession(s.id, e)}
                       title="Xóa cuộc trò chuyện"
-                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-600 p-1 rounded transition"
+                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-600 p-1 rounded-lg hover:bg-red-50 transition"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -544,206 +465,325 @@ export default function ChatPage() {
               )}
             </div>
           ) : (
-            <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2.5">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-3">
               <p className="leading-relaxed">
                 Đăng nhập bằng tài khoản <strong>Google</strong> để tự động lưu và xem lại các phiên trò chuyện của bạn.
               </p>
               <button
                 onClick={startGoogleLogin}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 font-medium hover:bg-slate-100 transition"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 font-medium hover:bg-slate-100 transition shadow-sm"
               >
                 <GoogleIcon />
                 Đăng nhập với Google
               </button>
             </div>
           )}
-        </aside>
+        </div>
 
-        {/* Chat Area */}
-        <div className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 flex flex-col">
-        {info && !info.has_data && (
-          <div className="bg-white border border-blue-200 rounded-xl p-6 text-center shadow-sm mb-6">
-            <BookOpen className="w-10 h-10 text-blue-600 mx-auto mb-2" />
-            <h2 className="font-semibold text-slate-800 text-lg">Chưa có văn bản luật nào trong hệ thống</h2>
-            <p className="text-sm text-slate-600 mt-1">
-              Vui lòng vào Trang Quản trị để crawl dữ liệu từ nguồn chính thống hoặc bấm nạp bộ luật mẫu offline.
-            </p>
-            <Link
-              to="/admin"
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
-            >
-              Đi tới Trang Quản trị
-            </Link>
-          </div>
-        )}
-
-        {messages.length === 0 && (
-          <div className="my-auto py-8">
-            <div className="text-center mb-6">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-100 text-blue-700 text-xs font-semibold mb-2">
-                <Sparkles className="w-3.5 h-3.5" /> Trả lời nổi bật trọng tâm • Highlight đa trang trên văn bản Quốc hội
-              </div>
-              <h2 className="text-xl font-bold text-slate-900">Bạn muốn tra cứu quy định pháp luật nào?</h2>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-2.5">
-              {(info?.sample_questions || []).slice(0, 8).map((sq, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => sendQuestion(sq)}
-                  className="text-left p-3.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-md text-sm text-slate-700 transition"
-                >
-                  {sq}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-6">
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-            >
-              {m.role === 'user' ? (
-                <div className="max-w-[82%] rounded-2xl rounded-br-sm px-4 py-3 text-sm bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm leading-relaxed">
-                  {m.text}
-                </div>
-              ) : (
-                <div className="w-full max-w-[95%] bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden">
-                  {/* Assistant Card Header */}
-                  <div className="px-5 py-3 bg-gradient-to-r from-slate-900 to-blue-950 text-white flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold">
-                      <Scale className="w-4 h-4 text-amber-300" />
-                      <span>Kết quả tra cứu pháp lý</span>
-                    </div>
-                    <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 text-blue-100">
-                      {m.mode === 'claude' ? 'Claude RAG' : 'Trích xuất căn cứ trực tiếp'}
-                    </span>
-                  </div>
-
-                  {/* Highlighted Key Facts Banner */}
-                  {m.keyBadges && m.keyBadges.length > 0 && (
-                    <div className="px-5 py-3 bg-amber-50/90 border-b border-amber-200/80 flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
-                        Thông tin nổi bật:
-                      </span>
-                      {m.keyBadges.map((b, i) => (
-                        <span
-                          key={i}
-                          className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-xs font-bold border border-amber-300 shadow-sm"
-                        >
-                          {b}
-                        </span>
-                      ))}
+        {/* Sidebar Footer: User Profile + Admin Link */}
+        <div className="border-t border-slate-200 p-3 space-y-2 shrink-0 bg-slate-50/70">
+          {authReady && (
+            user ? (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white border border-slate-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  {user.avatar_url ? (
+                    <img
+                      src={user.avatar_url}
+                      alt={user.name}
+                      className="w-7 h-7 rounded-full object-cover shrink-0"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                      {(user.name || user.email).charAt(0).toUpperCase()}
                     </div>
                   )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 truncate">{user.name || user.email}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{user.email}</div>
+                  </div>
+                </div>
+                <button
+                  onClick={handleLogout}
+                  title="Đăng xuất"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition shrink-0"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={startGoogleLogin}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-medium hover:bg-slate-100 transition shadow-sm"
+              >
+                <GoogleIcon />
+                Đăng nhập với Google
+              </button>
+            )
+          )}
 
-                  {/* Formatted Answer Body */}
-                  <div className="p-5">
-                    {m.text ? (
-                      <FormattedAnswer text={m.text} matchTerms={m.matchTerms} />
-                    ) : (
-                      <div className="text-sm text-slate-400 animate-pulse">
-                        Đang tra cứu căn cứ pháp lý trong văn bản Quốc hội...
+          <Link
+            to="/admin"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            Trang Quản trị
+          </Link>
+        </div>
+      </aside>
+
+      {/* Right Main Chat Workspace */}
+      <div className="flex-1 flex flex-col min-w-0 h-screen">
+        {/* Single Compact Top Bar (Toggle + Filters + Corpus Stats) */}
+        <header className="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={sidebarOpen ? 'Thu gọn thanh bên' : 'Mở thanh bên'}
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition shrink-0"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+
+            <select
+              value={selectedDomain}
+              onChange={(e) => setSelectedDomain(e.target.value)}
+              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 hover:bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Tất cả lĩnh vực</option>
+              {(info?.domains || []).map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedDocId}
+              onChange={(e) => setSelectedDocId(e.target.value)}
+              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 hover:bg-white text-slate-700 max-w-[220px] sm:max-w-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Tất cả văn bản luật</option>
+              {(info?.documents || []).map((doc) => (
+                <option key={doc.id} value={doc.id}>
+                  {doc.ten} {doc.so_hieu ? `(${doc.so_hieu})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 shrink-0">
+            {info?.has_data && (
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
+                {info.total_documents} văn bản • {info.total_chunks} đoạn luật
+              </span>
+            )}
+          </div>
+        </header>
+
+        {/* Scrollable Messages Viewport */}
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+          <div className="max-w-3xl mx-auto w-full flex flex-col min-h-full">
+            {info && !info.has_data && (
+              <div className="bg-white border border-blue-200 rounded-2xl p-6 text-center shadow-sm mb-6">
+                <BookOpen className="w-10 h-10 text-blue-600 mx-auto mb-2" />
+                <h2 className="font-semibold text-slate-800 text-lg">Chưa có văn bản luật nào trong hệ thống</h2>
+                <p className="text-sm text-slate-600 mt-1">
+                  Vui lòng vào Trang Quản trị để crawl dữ liệu từ nguồn chính thống hoặc bấm nạp bộ luật mẫu offline.
+                </p>
+                <Link
+                  to="/admin"
+                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+                >
+                  Đi tới Trang Quản trị
+                </Link>
+              </div>
+            )}
+
+            {messages.length === 0 ? (
+              <div className="my-auto py-8">
+                <div className="text-center mb-7">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-700 to-indigo-800 flex items-center justify-center shadow-md mx-auto mb-4">
+                    <Scale className="w-6 h-6 text-white" />
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-100 text-blue-700 text-xs font-semibold mb-2.5">
+                    <Sparkles className="w-3.5 h-3.5" /> Trả lời nổi bật trọng tâm • Highlight đa trang trên văn bản Quốc hội
+                  </div>
+                  <h2 className="text-2xl font-bold text-slate-900">
+                    Bạn muốn tra cứu quy định pháp luật nào?
+                  </h2>
+                  <p className="text-sm text-slate-500 mt-1.5">
+                    Hỏi tự nhiên bằng văn nói đời thường — hệ thống tự tìm đúng Điều/Khoản và trích dẫn văn bản gốc.
+                  </p>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {(info?.sample_questions || []).slice(0, 6).map((sq, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => sendQuestion(sq)}
+                      className="text-left p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-md text-sm text-slate-700 leading-relaxed transition"
+                    >
+                      {sq}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6 pb-4">
+                {messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    {m.role === 'user' ? (
+                      <div className="max-w-[82%] rounded-2xl rounded-br-sm px-4 py-3 text-sm bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm leading-relaxed">
+                        {m.text}
                       </div>
-                    )}
-
-                    {/* Official National Assembly Source Cards */}
-                    {m.citations && m.citations.length > 0 && (
-                      <div className="mt-5 pt-4 border-t border-slate-200">
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
-                            <Landmark className="w-4 h-4 text-red-700" />
-                            Nguồn văn bản do Quốc hội ban hành ({m.citations.length})
+                    ) : (
+                      <div className="w-full bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+                        {/* Assistant Card Header */}
+                        <div className="px-5 py-3 bg-gradient-to-r from-slate-900 to-blue-950 text-white flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold">
+                            <Scale className="w-4 h-4 text-amber-300" />
+                            <span>Kết quả tra cứu pháp lý</span>
                           </div>
-                          <span className="text-[11px] text-slate-400">
-                            Ấn để mở file văn bản & highlight đa trang
+                          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 text-blue-100">
+                            {m.mode === 'gemini'
+                              ? 'Gemini Legal RAG'
+                              : m.mode === 'claude'
+                                ? 'Claude RAG'
+                                : 'Trích xuất căn cứ trực tiếp'}
                           </span>
                         </div>
 
-                        <div className="grid sm:grid-cols-2 gap-3">
-                          {m.citations.map((c, i) => (
-                            <div
-                              key={c.chunk_id}
-                              className="group rounded-xl border border-slate-200 hover:border-amber-400 bg-slate-50/70 hover:bg-amber-50/40 p-3.5 transition flex flex-col justify-between gap-2.5"
-                            >
-                              <div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-red-100 text-red-800">
-                                    [{i + 1}] Quốc hội
-                                  </span>
-                                  {c.so_hieu && (
-                                    <span className="text-[11px] font-mono text-slate-500">{c.so_hieu}</span>
-                                  )}
+                        {/* Highlighted Key Facts Banner */}
+                        {m.keyBadges && m.keyBadges.length > 0 && (
+                          <div className="px-5 py-3 bg-amber-50/90 border-b border-amber-200/80 flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
+                              Thông tin nổi bật:
+                            </span>
+                            {m.keyBadges.map((b, i) => (
+                              <span
+                                key={i}
+                                className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-xs font-bold border border-amber-300 shadow-sm"
+                              >
+                                {b}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Formatted Answer Body */}
+                        <div className="p-5">
+                          {m.text ? (
+                            <FormattedAnswer text={m.text} matchTerms={m.matchTerms} />
+                          ) : (
+                            <div className="text-sm text-slate-400 animate-pulse">
+                              Đang tra cứu căn cứ pháp lý trong văn bản Quốc hội...
+                            </div>
+                          )}
+
+                          {/* Official National Assembly Source Cards */}
+                          {m.citations && m.citations.length > 0 && (
+                            <div className="mt-5 pt-4 border-t border-slate-200">
+                              <div className="flex items-center justify-between mb-3">
+                                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
+                                  <Landmark className="w-4 h-4 text-red-700" />
+                                  Nguồn văn bản do Quốc hội ban hành ({m.citations.length})
                                 </div>
-                                <div className="font-bold text-xs text-slate-900 mt-1.5">
-                                  {c.citation}
-                                </div>
-                                <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
-                                  {c.key_excerpt || c.snippet}
-                                </p>
+                                <span className="text-[11px] text-slate-400">
+                                  Ấn để mở file văn bản & highlight đa trang
+                                </span>
                               </div>
 
-                              <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 gap-2">
-                                <button
-                                  onClick={() => openOfficialDocument(m, c)}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs transition shadow-sm"
-                                >
-                                  <FileSearch className="w-3.5 h-3.5" />
-                                  Mở file & Highlight
-                                </button>
-                                <a
-                                  href={c.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline"
-                                >
-                                  vbpl.vn <ExternalLink className="w-3 h-3" />
-                                </a>
+                              <div className="grid sm:grid-cols-2 gap-3">
+                                {m.citations.map((c, i) => (
+                                  <div
+                                    key={c.chunk_id}
+                                    className="group rounded-xl border border-slate-200 hover:border-amber-400 bg-slate-50/70 hover:bg-amber-50/40 p-3.5 transition flex flex-col justify-between gap-2.5"
+                                  >
+                                    <div>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-red-100 text-red-800">
+                                          [{i + 1}] Quốc hội
+                                        </span>
+                                        {c.so_hieu && (
+                                          <span className="text-[11px] font-mono text-slate-500">{c.so_hieu}</span>
+                                        )}
+                                      </div>
+                                      <div className="font-bold text-xs text-slate-900 mt-1.5">
+                                        {c.citation}
+                                      </div>
+                                      <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
+                                        {c.key_excerpt || c.snippet}
+                                      </p>
+                                    </div>
+
+                                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 gap-2">
+                                      <button
+                                        onClick={() => openOfficialDocument(m, c)}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs transition shadow-sm"
+                                      >
+                                        <FileSearch className="w-3.5 h-3.5" />
+                                        Mở file & Highlight
+                                      </button>
+                                      <a
+                                        href={c.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline"
+                                      >
+                                        vbpl.vn <ExternalLink className="w-3 h-3" />
+                                      </a>
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
                             </div>
-                          ))}
+                          )}
                         </div>
                       </div>
                     )}
                   </div>
-                </div>
-              )}
-            </div>
-          ))}
-          <div ref={bottomRef} />
-        </div>
-      </div>
+                ))}
+                <div ref={bottomRef} />
+              </div>
+            )}
+          </div>
+        </main>
 
-      {/* Input Form */}
-      <div className="bg-white border-t border-slate-200 p-4 sticky bottom-0 shadow-[0_-2px_10px_rgba(0,0,0,0.03)]">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            sendQuestion(input)
-          }}
-          className="max-w-4xl mx-auto flex gap-2"
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Nhập câu hỏi pháp luật (vd: Thời gian thử việc tối đa là bao lâu?)..."
-            className="flex-1 border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            disabled={loading}
-          />
-          <button
-            type="submit"
-            disabled={loading || !input.trim()}
-            className="px-5 py-3 rounded-xl bg-blue-600 text-white font-medium text-sm hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-2 transition shadow-sm"
+        {/* Pinned Bottom Composer */}
+        <footer className="shrink-0 bg-white border-t border-slate-200 px-4 sm:px-6 pt-3 pb-2.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              sendQuestion(input)
+            }}
+            className="max-w-3xl mx-auto flex items-center gap-2 rounded-2xl border border-slate-300 bg-white p-1.5 pl-4 shadow-sm focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 transition"
           >
-            <Send className="w-4 h-4" />
-            Gửi
-          </button>
-        </form>
-        </div>
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Nhập câu hỏi pháp luật (vd: Bị đuổi việc không báo trước thì xử lý sao?)..."
+              className="flex-1 py-2 text-sm bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              disabled={loading}
+            />
+            <button
+              type="submit"
+              disabled={loading || !input.trim()}
+              className="px-4 py-2 rounded-xl bg-blue-600 text-white font-medium text-sm hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5 transition shadow-sm shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              Gửi
+            </button>
+          </form>
+          <p className="max-w-3xl mx-auto mt-1.5 text-center text-[11px] text-slate-400 flex items-center justify-center gap-1">
+            <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+            Thông tin chỉ mang tính tham khảo, không thay thế tư vấn pháp lý chuyên nghiệp.
+          </p>
+        </footer>
       </div>
 
       {/* Multi-page Official National Assembly Document Viewer */}
