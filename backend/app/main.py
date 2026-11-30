@@ -1,6 +1,8 @@
 """Khởi tạo ứng dụng FastAPI LegalVN và đăng ký toàn bộ API routers."""
 
 from contextlib import asynccontextmanager
+import logging
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -12,6 +14,27 @@ from app.services.job_runner import job_manager
 from app.services.seed_service import load_seed_catalog
 
 setup_logging()
+logger = logging.getLogger(__name__)
+
+
+def _warmup_semantic_retrieval() -> None:
+    """Nạp sẵn FAISS + Embedding + Reranker vào RAM ngay khi server khởi động để câu hỏi đầu tiên phản hồi nhanh."""
+    if settings.app_env == "test":
+        return
+    db = SessionLocal()
+    try:
+        from app.retrieval.config import get_retrieval_config
+        from app.retrieval.pipeline import get_semantic_pipeline
+
+        rcfg = get_retrieval_config()
+        if (rcfg.mode or "semantic").lower() == "semantic":
+            logger.info("Đang pre-warm Semantic Retrieval (FAISS + Embedding + Reranker) trong nền...")
+            get_semantic_pipeline().ensure_ready(db)
+            logger.info("Pre-warm Semantic Retrieval hoàn tất — sẵn sàng phục vụ câu hỏi đầu tiên!")
+    except Exception as exc:
+        logger.warning("Pre-warm Semantic Retrieval bỏ qua: %s", exc)
+    finally:
+        db.close()
 
 
 @asynccontextmanager
@@ -25,6 +48,7 @@ async def lifespan(_app: FastAPI):
     finally:
         db.close()
     job_manager.start()
+    threading.Thread(target=_warmup_semantic_retrieval, name="retrieval-warmup", daemon=True).start()
     yield
     job_manager.shutdown()
 

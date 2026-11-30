@@ -414,18 +414,18 @@ def _build_llm_context(citations: List[Dict[str, Any]], warnings: List[str]) -> 
     return text
 
 
-def _call_gemini_answer(question: str, context_text: str) -> str:
-    """Gọi Gemini API (truyền key qua header x-goog-api-key) để sinh câu trả lời có căn cứ."""
+def _stream_gemini_answer(question: str, context_text: str) -> Generator[str, None, None]:
+    """Gọi Gemini API dạng streaming SSE (thinkingBudget=0 để giảm độ trễ token đầu tiên)."""
     rcfg = get_retrieval_config()
     api_key = os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY chưa được cấu hình")
     model = str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
-    timeout = float(rcfg.llm.get("timeout_seconds", 30.0))
+    timeout = float(rcfg.llm.get("timeout_seconds", 25.0))
     temperature = float(rcfg.llm.get("temperature", 0.1))
-    max_tokens = int(rcfg.llm.get("max_tokens", 1500))
+    max_tokens = int(rcfg.llm.get("max_tokens", 1200))
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     payload = {
         "systemInstruction": {"parts": [{"text": GROUNDED_SYSTEM_PROMPT}]},
@@ -442,15 +442,32 @@ def _call_gemini_answer(question: str, context_text: str) -> str:
         "generationConfig": {
             "temperature": temperature,
             "maxOutputTokens": max_tokens,
+            "thinkingConfig": {"thinkingBudget": 0},
         },
     }
-    resp = httpx.post(url, headers=headers, json=payload, timeout=timeout)
-    resp.raise_for_status()
-    data = resp.json()
-    answer = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-    if DISCLAIMER.lower() not in answer.lower():
-        answer = f"{answer}\n\n---\n*{DISCLAIMER}*"
-    return answer
+    full_acc: List[str] = []
+    with httpx.stream("POST", url, headers=headers, json=payload, timeout=timeout) as resp:
+        resp.raise_for_status()
+        for line in resp.iter_lines():
+            if not line or not line.startswith("data:"):
+                continue
+            raw = line[5:].strip()
+            if not raw or raw == "[DONE]":
+                continue
+            try:
+                chunk = json.loads(raw)
+                parts = chunk.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                for p in parts:
+                    txt = p.get("text")
+                    if txt:
+                        full_acc.append(txt)
+                        yield txt
+            except Exception:
+                continue
+
+    combined = "".join(full_acc)
+    if combined and DISCLAIMER.lower() not in combined.lower():
+        yield f"\n\n---\n*{DISCLAIMER}*"
 
 
 def stream_rag_answer(
@@ -513,20 +530,21 @@ def stream_rag_answer(
 
     context_text = _build_llm_context(citations, warnings)
 
-    # 1. Ưu tiên Gemini API (theo cấu hình người dùng)
+    # 1. Ưu tiên Gemini API streaming thực (giảm TTFT xuống ~2-3s)
     if has_gemini and settings.app_env != "test":
         try:
             t_gen = time.perf_counter()
-            answer = _call_gemini_answer(question, context_text)
-            gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
-            logger.info("RAG generate (Gemini) xong trong %.1fms", gen_ms)
-            chunk_size = 80
-            for i in range(0, len(answer), chunk_size):
-                yield f"data: {json.dumps({'type': 'token', 'text': answer[i : i + chunk_size]}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
-            return
+            emitted = False
+            for delta in _stream_gemini_answer(question, context_text):
+                emitted = True
+                yield f"data: {json.dumps({'type': 'token', 'text': delta}, ensure_ascii=False)}\n\n"
+            if emitted:
+                gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
+                logger.info("RAG generate (Gemini stream) xong trong %.1fms", gen_ms)
+                yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+                return
         except Exception as exc:
-            logger.warning("Gemini API lỗi (%s), chuyển sang fallback.", exc)
+            logger.warning("Gemini API streaming lỗi (%s), chuyển sang fallback.", exc)
 
     # 2. Claude API nếu có key
     if settings.anthropic_api_key:

@@ -72,11 +72,22 @@ class CrossEncoderReranker:
                 key=lambda x: float(x[0]),
                 reverse=True,
             )
+            min_score = self.config.reranker.get("min_score")
+            max_drop = self.config.reranker.get("max_score_drop_from_top")
+            top_score = float(ranked[0][0]) if ranked else 0.0
+
             results: List[Dict[str, Any]] = []
             for sc, item in ranked[:out_k]:
+                fsc = float(sc)
+                # Luôn giữ tối thiểu top 1 nếu >= min_score; lọc các kết quả nhiễu cách quá xa top 1
+                if results:
+                    if min_score is not None and fsc < float(min_score):
+                        continue
+                    if max_drop is not None and (top_score - fsc) > float(max_drop):
+                        continue
                 entry = dict(item)
-                entry["rerank_score"] = round(float(sc), 4)
-                entry["score"] = round(float(sc), 4)
+                entry["rerank_score"] = round(fsc, 4)
+                entry["score"] = round(fsc, 4)
                 results.append(entry)
             return results
         except Exception as exc:

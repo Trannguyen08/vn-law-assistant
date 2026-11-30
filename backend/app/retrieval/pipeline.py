@@ -14,6 +14,20 @@ from app.retrieval.hybrid_retriever import HybridRetriever
 logger = logging.getLogger(__name__)
 
 
+def _deduplicate_by_article(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Khử trùng các chunk cùng 1 Điều trong cùng 1 văn bản (giữ chunk điểm cao nhất)."""
+    seen = set()
+    unique: List[Dict[str, Any]] = []
+    for h in hits:
+        dieu = h.get("dieu")
+        key = (h.get("document_id"), str(dieu).strip().lower()) if dieu else ("chunk", h.get("chunk_id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(h)
+    return unique
+
+
 class SemanticRetrievalPipeline:
     """Điều phối toàn bộ tầng truy hồi và ghi nhận độ trễ từng bước (ms)."""
 
@@ -149,53 +163,54 @@ class SemanticRetrievalPipeline:
 
         # 2. Hybrid Search (FAISS + BM25 + RRF)
         t1 = time.perf_counter()
-        rerank_input_k = int(self.config.reranker.get("input_top_k", 30))
-        final_k = int(top_k or self.config.reranker.get("output_top_k", 6))
-        search_k = max(rerank_input_k, final_k) if self.use_reranker else final_k
+        rerank_input_k = int(self.config.reranker.get("input_top_k", 12))
+        final_k = int(top_k or self.config.reranker.get("output_top_k", 5))
+        # Lấy dư trước khi khử trùng theo Điều để đảm bảo đủ ứng viên độc nhất cho Reranker
+        raw_fetch_k = max(rerank_input_k * 3, final_k * 3, 24) if self.use_reranker else max(final_k * 2, 16)
 
         if linh_vuc:
             # Người dùng chọn lọc tường minh -> hard filter theo lĩnh vực
             candidates = self.hybrid.search_multi_queries(
                 db,
                 queries=queries,
-                top_k=search_k,
+                top_k=raw_fetch_k,
                 document_id=document_id,
                 linh_vuc=linh_vuc,
             )
         elif effective_domain:
-            # Tự động phân loại lĩnh vực có độ tin cậy cao -> kết hợp RRF giữa nhánh lọc lĩnh vực và nhánh toàn cục
-            # để vừa ưu tiên đúng lĩnh vực vừa không bị mất tài liệu nếu nhãn DB hơi khác
-            from app.retrieval.hybrid_retriever import reciprocal_rank_fusion
-
-            domain_hits = self.hybrid.search_multi_queries(
+            # Tự động phân loại lĩnh vực có độ tin cậy cao (>= 0.85) -> lọc cứng đúng lĩnh vực để loại nhiễu chéo
+            # Chỉ fallback toàn cục nếu trong lĩnh vực đó có < 2 ứng viên
+            candidates = self.hybrid.search_multi_queries(
                 db,
-                queries=queries[:3],
-                top_k=search_k,
+                queries=queries,
+                top_k=raw_fetch_k,
                 document_id=document_id,
                 linh_vuc=effective_domain,
             )
-            global_hits = self.hybrid.search_multi_queries(
-                db,
-                queries=queries,
-                top_k=search_k,
-                document_id=document_id,
-                linh_vuc=None,
-            )
-            rrf_k = int(self.config.hybrid.get("rrf_k", 60))
-            candidates = reciprocal_rank_fusion(
-                [(domain_hits, 0.8), (global_hits, 1.0)],
-                rrf_k=rrf_k,
-                top_k=search_k,
-            )
+            if len(_deduplicate_by_article(candidates)) < 2:
+                logger.info(
+                    "Auto domain filter '%s' chỉ có < 2 Điều -> fallback tìm toàn bộ.",
+                    effective_domain,
+                )
+                candidates = self.hybrid.search_multi_queries(
+                    db,
+                    queries=queries,
+                    top_k=raw_fetch_k,
+                    document_id=document_id,
+                    linh_vuc=None,
+                )
+                qu_info["applied_domain_filter"] = None
         else:
             candidates = self.hybrid.search_multi_queries(
                 db,
                 queries=queries,
-                top_k=search_k,
+                top_k=raw_fetch_k,
                 document_id=document_id,
                 linh_vuc=None,
             )
 
+        # Khử trùng theo (document_id, dieu) trước khi đưa vào Reranker
+        candidates = _deduplicate_by_article(candidates)
         timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
 
         # 3. Cross-Encoder Reranker

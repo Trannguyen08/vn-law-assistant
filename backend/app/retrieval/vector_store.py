@@ -72,14 +72,19 @@ class FaissVectorStore:
         return np.asarray(vecs, dtype="float32")
 
     def encode_query(self, query: str) -> np.ndarray:
+        return self.encode_queries([query])
+
+    def encode_queries(self, queries: List[str]) -> np.ndarray:
         model = self._load_model()
         normalize = bool(self.config.embedding.get("normalize", True))
-        vec = model.encode(
-            [self._format_query(query)],
+        formatted = [self._format_query(q) for q in queries]
+        vecs = model.encode(
+            formatted,
+            batch_size=max(len(formatted), 1),
             normalize_embeddings=normalize,
             show_progress_bar=False,
         )
-        return np.asarray(vec, dtype="float32")
+        return np.asarray(vecs, dtype="float32")
 
     @staticmethod
     def _build_item_and_embed_text(chunk: Chunk, doc: Document) -> tuple[Dict[str, Any], str]:
@@ -296,15 +301,18 @@ class FaissVectorStore:
         document_id: Optional[int] = None,
         linh_vuc: Optional[str] = None,
         tinh_trang_hieu_luc: Optional[str] = None,
+        query_vector: Optional[np.ndarray] = None,
     ) -> List[Dict[str, Any]]:
         """Tìm top-K chunk bằng cosine similarity trên FAISS, có hỗ trợ filter metadata."""
         self.ensure_loaded(db)
         if self._index is None or not self._items:
             return []
 
-        q_vec = self.encode_query(query)
+        q_vec = query_vector if query_vector is not None else self.encode_query(query)
+        if q_vec.ndim == 1:
+            q_vec = q_vec.reshape(1, -1)
         has_filter = any(v is not None for v in (document_id, linh_vuc, tinh_trang_hieu_luc))
-        fetch_k = min(len(self._items), max(top_k * 5, 200) if has_filter else top_k)
+        fetch_k = min(len(self._items), max(top_k * 8, 300) if has_filter else top_k)
 
         scores, indices = self._index.search(q_vec, fetch_k)
         results: List[Dict[str, Any]] = []

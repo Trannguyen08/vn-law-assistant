@@ -48,8 +48,9 @@ function escapeRegExp(s: string) {
 }
 
 // Highlight các con số pháp lý quan trọng & từ khóa khớp câu hỏi trong văn bản trả lời
-const KEY_FACT_PATTERN =
-  /(\b\d+(?:[.,]\d+)?\s*(?:%|phần trăm|ngày làm việc|ngày|tháng|năm|giờ|tuổi|điểm|triệu đồng|tỷ đồng|đồng|thành viên|cổ đông)\b|\bĐiều\s+\d+[a-z]?\b|\bKhoản\s+\d+\b)/gi
+const KEY_FACT_SOURCE =
+  '\\b\\d+(?:[.,]\\d+)?\\s*(?:%|phần trăm|ngày làm việc|ngày|tháng|năm|giờ|tuổi|điểm|triệu đồng|tỷ đồng|đồng|thành viên|cổ đông)\\b|\\bĐiều\\s+\\d+[a-z]?\\b|\\bKhoản\\s+\\d+\\b'
+const KEY_FACT_PATTERN = new RegExp(`(${KEY_FACT_SOURCE})`, 'gi')
 
 function RenderRichInline({ text, highlightTerms = [] }: { text: string; highlightTerms?: string[] }) {
   // Tách **bold** trước
@@ -64,10 +65,10 @@ function RenderRichInline({ text, highlightTerms = [] }: { text: string; highlig
             </strong>
           )
         }
-        // Highlight số liệu pháp lý & từ khóa quan trọng
+        // Highlight số liệu pháp lý & từ khóa quan trọng (chỉ 1 capture group duy nhất để split không lặp chữ)
         const extra = highlightTerms.filter((t) => t.length >= 4).slice(0, 4)
         const combinedRegex = extra.length
-          ? new RegExp(`(${KEY_FACT_PATTERN.source}|${extra.map(escapeRegExp).join('|')})`, 'gi')
+          ? new RegExp(`(${KEY_FACT_SOURCE}|${extra.map(escapeRegExp).join('|')})`, 'gi')
           : KEY_FACT_PATTERN
         const segments = part.split(combinedRegex)
         return (
@@ -185,12 +186,18 @@ export default function ChatPage() {
     setInput('')
     setLoading(true)
 
+    const recentHistory = messages
+      .filter((m) => m.text && m.text.trim().length > 0)
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.text.slice(0, 400) }))
+
     try {
       const resp = await fetch('/api/chat/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: q,
+          history: recentHistory,
           document_id: selectedDocId ? Number(selectedDocId) : null,
           linh_vuc: selectedDomain || null,
           top_k: 5,

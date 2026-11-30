@@ -5,21 +5,18 @@
 mode: semantic
 
 chunking:
-  # Ngưỡng ký tự để quyết định tách Điều -> Khoản -> Điểm (không cắt cứng theo ký tự)
   max_article_chars: 1800
   max_clause_chars: 1400
-  # Khi Điều bị tách thành Khoản, vẫn lưu 1 chunk Điều cha (hoặc liên kết parent_node_id/parent_chunk_id)
   keep_parent_article_chunk: true
 
 embedding:
   # Model embedding tiếng Việt:
-  # - "intfloat/multilingual-e5-small" (nhẹ, nhanh trên CPU/laptop, 384-dim, chất lượng tiếng Việt cao)
+  # - "intfloat/multilingual-e5-small" (nhanh trên CPU/laptop, 384-dim, tiếng Việt tốt)
   # - "intfloat/multilingual-e5-base" hoặc "BAAI/bge-m3" (khi bật PyTorch CUDA trên GPU)
   model_name: intfloat/multilingual-e5-small
   device: auto  # auto | cuda | cpu
   batch_size: 64
   max_passage_chars: 900
-  # Tiền tố bắt buộc cho dòng model e5; tự động bỏ qua nếu không phải model e5
   query_prefix: "query: "
   passage_prefix: "passage: "
   normalize: true
@@ -32,56 +29,52 @@ vector_store:
 hybrid:
   enable_vector: true
   enable_bm25: true
-  # Reciprocal Rank Fusion (RRF): score = w / (rrf_k + rank)
   rrf_k: 60
   vector_weight: 1.0
   bm25_weight: 1.0
-  # Số lượng ứng viên lấy từ mỗi kênh trước khi gộp RRF
-  vector_top_k: 50
-  bm25_top_k: 50
-  # Số lượng ứng viên giữ lại sau RRF để đưa vào Reranker
-  fused_top_k: 35
+  vector_top_k: 40
+  bm25_top_k: 40
+  # Số ứng viên duy nhất (đã khử trùng theo Điều) đưa vào Reranker
+  fused_top_k: 14
 
 reranker:
   enabled: true
-  # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt (nhanh trên CPU; đổi sang "BAAI/bge-reranker-v2-m3" khi cài PyTorch CUDA)
+  # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt (đổi sang "BAAI/bge-reranker-v2-m3" khi có CUDA GPU)
   model_name: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
   device: auto  # auto | cuda | cpu
-  batch_size: 32
-  max_doc_chars: 800
-  input_top_k: 30
-  output_top_k: 6
+  batch_size: 16
+  max_doc_chars: 480
+  input_top_k: 12
+  output_top_k: 5
+  # Lọc bỏ các trích dẫn nhiễu có điểm thấp hơn quá nhiều so với top 1 hoặc dưới ngưỡng tối thiểu
+  min_score: -3.5
+  max_score_drop_from_top: 4.5
 
 query_understanding:
   enabled: true
-  # Bật/tắt độc lập từng bước
   enable_history_rewrite: true
   enable_legal_rewrite: true
   enable_multi_query: true
-  multi_query_count: 3
+  multi_query_count: 2
   enable_domain_classification: true
-  # Chỉ filter theo lĩnh vực nếu confidence >= ngưỡng này; ngược lại tìm toàn bộ
-  domain_confidence_threshold: 0.78
+  # Nếu độ tin cậy >= 0.85 -> lọc cứng theo lĩnh vực (fallback toàn cục nếu < 2 kết quả)
+  domain_confidence_threshold: 0.85
   enable_decompose_complex: true
   enable_synonym_expansion: true
   synonyms_file: config/legal_synonyms.yaml
-  # Timeout gọi LLM (giây); quá hạn tự fallback về câu hỏi gốc + từ điển đồng nghĩa
-  llm_timeout_seconds: 15.0
+  llm_timeout_seconds: 8.0
 
 legal_rules:
-  # Mặc định ưu tiên văn bản còn hiệu lực; nếu có kết quả từ văn bản hết hiệu lực sẽ cảnh báo
   prefer_effective_documents: true
-  effective_boost: 1.15
-  expired_penalty: 0.85
-  # Khi một Khoản/Điểm được chọn, tự động kèm nội dung Điều cha cho LLM đọc
+  effective_boost: 1.08
+  expired_penalty: 0.80
   expand_parent_article: true
   max_parent_chars: 2500
 
 llm:
-  # Provider ưu tiên: gemini | claude | extractive
   provider: gemini
   gemini_model: gemini-3.1-flash-lite
   claude_model: claude-3-5-sonnet-20241022
   temperature: 0.1
-  max_tokens: 1500
-  timeout_seconds: 30.0
+  max_tokens: 1200
+  timeout_seconds: 25.0

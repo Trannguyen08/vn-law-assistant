@@ -127,7 +127,9 @@ class QueryUnderstander:
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.1,
+                "maxOutputTokens": 350,
                 "responseMimeType": "application/json",
+                "thinkingConfig": {"thinkingBudget": 0},
             },
         }
         resp = httpx.post(url, headers=headers, json=payload, timeout=timeout)
@@ -289,7 +291,7 @@ class QueryUnderstander:
             "predicted_domain": predicted_domain,
             "domain_confidence": round(float(parsed.domain_confidence), 4),
             "applied_domain_filter": applied_domain,
-            "search_queries": search_queries[:5],
+            "search_queries": search_queries[:3],
             "used_fallback": False,
             "fallback_reason": None,
         }

@@ -76,8 +76,10 @@ class HybridRetriever:
         self._bm25 = BM25Okapi(corpus_tokens) if corpus_tokens else None
 
     def ensure_ready(self, db: Session) -> None:
-        """Đảm bảo cả FAISS index và BM25 pre-tokenized đã nạp vào RAM."""
+        """Đảm bảo FAISS index, embedding model và BM25 pre-tokenized đã nạp sẵn vào RAM."""
         self.vector_store.ensure_loaded(db)
+        if bool(self.config.hybrid.get("enable_vector", True)):
+            self.vector_store._load_model()
         if self._bm25 is not None and len(self._items) == len(self.vector_store.items):
             return
         self._refresh_bm25_from_store()
@@ -143,6 +145,7 @@ class HybridRetriever:
         document_id: Optional[int] = None,
         linh_vuc: Optional[str] = None,
         tinh_trang_hieu_luc: Optional[str] = None,
+        query_vector: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Tìm kiếm hybrid cho 1 câu truy vấn, gộp vector + BM25 bằng RRF."""
         self.ensure_ready(db)
@@ -150,9 +153,9 @@ class HybridRetriever:
         rrf_k = int(hcfg.get("rrf_k", 60))
         vec_w = float(hcfg.get("vector_weight", 1.0))
         bm25_w = float(hcfg.get("bm25_weight", 1.0))
-        vec_k = int(hcfg.get("vector_top_k", 50))
-        bm25_k = int(hcfg.get("bm25_top_k", 50))
-        out_k = int(top_k or hcfg.get("fused_top_k", 35))
+        vec_k = int(hcfg.get("vector_top_k", 40))
+        bm25_k = int(hcfg.get("bm25_top_k", 40))
+        out_k = int(top_k or hcfg.get("fused_top_k", 14))
 
         ranked_lists: List[Tuple[List[Dict[str, Any]], float]] = []
         if bool(hcfg.get("enable_vector", True)):
@@ -163,6 +166,7 @@ class HybridRetriever:
                 document_id=document_id,
                 linh_vuc=linh_vuc,
                 tinh_trang_hieu_luc=tinh_trang_hieu_luc,
+                query_vector=query_vector,
             )
             ranked_lists.append((vec_hits, vec_w))
 
@@ -188,7 +192,7 @@ class HybridRetriever:
         linh_vuc: Optional[str] = None,
         tinh_trang_hieu_luc: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Tìm nhiều câu truy vấn (multi-query / sub-queries) rồi gộp tiếp bằng RRF."""
+        """Tìm nhiều câu truy vấn (encode 1 batch duy nhất) rồi gộp tiếp bằng RRF."""
         clean_queries = [q.strip() for q in queries if q and q.strip()]
         if not clean_queries:
             return []
@@ -202,21 +206,29 @@ class HybridRetriever:
                 tinh_trang_hieu_luc=tinh_trang_hieu_luc,
             )
 
+        self.ensure_ready(db)
         hcfg = self.config.hybrid
         rrf_k = int(hcfg.get("rrf_k", 60))
-        out_k = int(top_k or hcfg.get("fused_top_k", 35))
+        out_k = int(top_k or hcfg.get("fused_top_k", 14))
+
+        # Batch encode toàn bộ queries trong 1 lần gọi duy nhất (nhanh gấp 3-4x trên CPU)
+        q_vecs = (
+            self.vector_store.encode_queries(clean_queries)
+            if bool(hcfg.get("enable_vector", True))
+            else [None] * len(clean_queries)
+        )
 
         ranked_lists: List[Tuple[List[Dict[str, Any]], float]] = []
-        for idx, q in enumerate(clean_queries):
-            # Câu hỏi chính (idx == 0) có trọng số cao hơn nhẹ so với biến thể
-            weight = 1.2 if idx == 0 else 1.0
+        for idx, (q, qv) in enumerate(zip(clean_queries, q_vecs)):
+            weight = 1.25 if idx == 0 else 1.0
             hits = self.search_single(
                 db,
                 q,
-                top_k=out_k,
+                top_k=max(out_k * 2, 24),
                 document_id=document_id,
                 linh_vuc=linh_vuc,
                 tinh_trang_hieu_luc=tinh_trang_hieu_luc,
+                query_vector=qv,
             )
             ranked_lists.append((hits, weight))
 
