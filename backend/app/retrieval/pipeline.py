@@ -213,18 +213,77 @@ class SemanticRetrievalPipeline:
         candidates = _deduplicate_by_article(candidates)
         timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
 
-        # 3. Cross-Encoder Reranker
+        # 3. Cross-Encoder Reranker + Self-healing domain fallback
         hits = candidates
+        is_compound = len(qu_info.get("sub_questions") or []) >= 2
         if self.use_reranker and candidates:
             t2 = time.perf_counter()
             reranker = self._get_reranker()
             if reranker is not None:
-                rerank_query = qu_info.get("legal_query") or qu_info.get("standalone_question") or question
+                rerank_query = (
+                    qu_info.get("standalone_question")
+                    if is_compound
+                    else (qu_info.get("legal_query") or qu_info.get("standalone_question") or question)
+                )
                 hits = reranker.rerank(
                     query=rerank_query,
                     candidates=candidates[:rerank_input_k],
                     top_k=final_k,
+                    relaxed=is_compound,
                 )
+                # Với câu hỏi phức hợp (2+ ý độc lập): đảm bảo mỗi sub-question đều giữ được ít nhất 1 Điều tốt nhất
+                if is_compound and candidates:
+                    sub_qs = (qu_info.get("sub_questions") or [])[:2]
+                    seen_keys = {
+                        (h.get("document_id"), str(h.get("dieu") or h.get("chunk_id"))) for h in hits
+                    }
+                    for sq in sub_qs:
+                        sq_best = reranker.rerank(
+                            query=sq,
+                            candidates=candidates[:rerank_input_k],
+                            top_k=1,
+                            relaxed=True,
+                        )
+                        if sq_best:
+                            best_hit = sq_best[0]
+                            bkey = (best_hit.get("document_id"), str(best_hit.get("dieu") or best_hit.get("chunk_id")))
+                            if bkey not in seen_keys and float(best_hit.get("rerank_score", -99.0)) > -4.0:
+                                seen_keys.add(bkey)
+                                hits.append(best_hit)
+                    hits = hits[:final_k]
+                # Self-healing: nếu auto-domain filter (không phải user chọn) cho top_score < 0.0
+                # nghĩa là đã phân loại nhầm lĩnh vực -> tự động tìm lại toàn cục không filter domain
+                if (
+                    effective_domain
+                    and not linh_vuc
+                    and (not hits or float(hits[0].get("rerank_score", 0.0)) < 0.0)
+                ):
+                    logger.info(
+                        "Auto-domain '%s' có top rerank_score < 0 -> self-healing fallback tìm toàn cục.",
+                        effective_domain,
+                    )
+                    global_cands = _deduplicate_by_article(
+                        self.hybrid.search_multi_queries(
+                            db,
+                            queries=queries,
+                            top_k=raw_fetch_k,
+                            document_id=document_id,
+                            linh_vuc=None,
+                        )
+                    )
+                    global_hits = reranker.rerank(
+                        query=rerank_query,
+                        candidates=global_cands[:rerank_input_k],
+                        top_k=final_k,
+                        relaxed=is_compound,
+                    )
+                    if global_hits and (
+                        not hits
+                        or float(global_hits[0].get("rerank_score", -99.0))
+                        > float(hits[0].get("rerank_score", -99.0)) + 0.5
+                    ):
+                        hits = global_hits
+                        qu_info["applied_domain_filter"] = None
             timings["rerank_ms"] = round((time.perf_counter() - t2) * 1000.0, 2)
         else:
             hits = candidates[:final_k]

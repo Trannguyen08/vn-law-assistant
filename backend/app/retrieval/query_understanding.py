@@ -156,14 +156,19 @@ class QueryUnderstander:
             "Bạn là chuyên gia phân tích câu hỏi pháp luật Việt Nam cho hệ thống tìm kiếm văn bản luật.\n"
             f"{hist_text}"
             f"CÂU HỎI HIỆN TẠI: {question}\n\n"
-            "Hãy phân tích và trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích) đúng schema sau:\n"
+            "QUY TẮC QUAN TRỌNG:\n"
+            "- Chỉ dùng LỊCH SỬ HỘI THOẠI nếu câu hỏi hiện tại phụ thuộc ngữ cảnh trước (vd: 'thế còn...', 'vậy thì...', 'trường hợp đó...'). "
+            "Nếu câu hỏi hiện tại đổi sang chủ đề mới hoàn toàn thì BỎ QUA lịch sử.\n"
+            "- Phân loại lĩnh vực theo ĐỐI TƯỢNG PHÁP LÝ CHÍNH của câu hỏi (vd: công chức hỏi về 'mở công ty/thành lập doanh nghiệp' -> 'Doanh nghiệp & Đầu tư', KHÔNG phải 'Hiến pháp & Tổ chức nhà nước').\n"
+            "- Nếu câu hỏi hỏi 2 ý độc lập (vd: 'có bị cấm hay trừ điểm bằng lái không'), hãy tách rõ vào `sub_questions`.\n\n"
+            "Trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích) đúng schema sau:\n"
             "{\n"
-            '  "standalone_question": "Câu hỏi độc lập đầy đủ ngữ cảnh (gộp lịch sử nếu cần, giữ nguyên ý người dùng)",\n'
+            '  "standalone_question": "Câu hỏi độc lập đầy đủ ngữ cảnh",\n'
             '  "legal_query": "Viết lại câu hỏi bằng thuật ngữ pháp lý Việt Nam chính xác (vd: đuổi việc -> đơn phương chấm dứt hợp đồng lao động)",\n'
-            f'  "multi_queries": ["Cách diễn đạt pháp lý 1", "Cách diễn đạt 2", "Cách diễn đạt 3"] (tối đa {multi_n} câu),\n'
+            f'  "multi_queries": ["Cách diễn đạt pháp lý 1", "Cách diễn đạt 2"] (tối đa {multi_n} câu),\n'
             f'  "predicted_domain": Chọn 1 lĩnh vực trong [{domains_str}] hoặc null nếu không chắc chắn,\n'
             '  "domain_confidence": Số thực từ 0.0 đến 1.0,\n'
-            '  "sub_questions": ["Câu con 1", "Câu con 2"] (chỉ tách nếu câu hỏi gồm từ 2 ý pháp lý độc lập trở lên, còn không thì [])\n'
+            '  "sub_questions": ["Câu con 1", "Câu con 2"] (chỉ tách nếu có từ 2 ý pháp lý độc lập trở lên, còn không thì [])\n'
             "}\n"
         )
 

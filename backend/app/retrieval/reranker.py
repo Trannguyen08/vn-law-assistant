@@ -45,6 +45,7 @@ class CrossEncoderReranker:
         candidates: List[Dict[str, Any]],
         *,
         top_k: Optional[int] = None,
+        relaxed: bool = False,
     ) -> List[Dict[str, Any]]:
         """Chấm lại điểm `candidates` và trả về top_k ứng viên tốt nhất."""
         if not candidates:
@@ -74,6 +75,12 @@ class CrossEncoderReranker:
             )
             min_score = self.config.reranker.get("min_score")
             max_drop = self.config.reranker.get("max_score_drop_from_top")
+            if relaxed:
+                # Câu hỏi phức hợp (2+ ý): nới lỏng ngưỡng lọc để giữ đủ điều luật cho cả các ý phụ
+                if min_score is not None:
+                    min_score = float(min_score) - 2.0
+                if max_drop is not None:
+                    max_drop = float(max_drop) + 2.5
             top_score = float(ranked[0][0]) if ranked else 0.0
 
             results: List[Dict[str, Any]] = []
