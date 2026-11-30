@@ -7,13 +7,51 @@ import {
   ExternalLink,
   FileSearch,
   Landmark,
+  LogOut,
+  MessageSquare,
+  Plus,
   Scale,
   Send,
   Settings,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
+import {
+  AuthUser,
+  ChatSessionSummary,
+  authFetch,
+  deleteChatSession,
+  getChatSession,
+  listChatSessions,
+  logoutUser,
+  refreshAuthSession,
+  startGoogleLogin,
+} from '../api/auth'
 import { Citation } from '../api/client'
 import LegalDocumentViewerModal from '../components/LegalDocumentViewerModal'
+
+function GoogleIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.25 14.27A7.22 7.22 0 0 1 4.87 12c0-.79.14-1.56.38-2.27v-3.1H1.25A12 12 0 0 0 0 12c0 1.94.46 3.77 1.25 5.37l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.88 8.86 4.76 12 4.76z"
+      />
+    </svg>
+  )
+}
 
 interface ChatMsg {
   id: string
@@ -153,6 +191,10 @@ function FormattedAnswer({ text, matchTerms = [] }: { text: string; matchTerms?:
 
 export default function ChatPage() {
   const [info, setInfo] = useState<ChatInfo | null>(null)
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(null)
   const [messages, setMessages] = useState<ChatMsg[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -161,12 +203,82 @@ export default function ChatPage() {
   const [viewer, setViewer] = useState<ViewerState | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
+  const reloadSessions = async () => {
+    const list = await listChatSessions()
+    setSessions(list)
+  }
+
   useEffect(() => {
     fetch('/api/chat/info')
       .then((r) => r.json())
       .then(setInfo)
       .catch(() => setInfo(null))
+
+    // Làm mới JWT Access Token bằng HttpOnly cookie (hoạt động cả khi reload trang lẫn sau callback Google OAuth)
+    refreshAuthSession()
+      .then(async (u) => {
+        setUser(u)
+        if (u) {
+          await reloadSessions()
+        }
+      })
+      .finally(() => {
+        setAuthReady(true)
+        // Dọn query ?auth=success hoặc ?auth_error=... khỏi thanh địa chỉ
+        if (window.location.search.includes('auth')) {
+          window.history.replaceState({}, document.title, window.location.pathname)
+        }
+      })
   }, [])
+
+  const handleSelectSession = async (sessionId: number) => {
+    if (loading) return
+    const detail = await getChatSession(sessionId)
+    if (!detail) return
+    setActiveSessionId(detail.id)
+    let lastUserQ = ''
+    setMessages(
+      detail.messages.map((m) => {
+        if (m.role === 'user') lastUserQ = m.content
+        return {
+          id: `saved_${m.id}`,
+          role: m.role,
+          text: m.content,
+          question: m.role === 'assistant' ? lastUserQ : undefined,
+          citations: m.citations || [],
+          keyBadges: m.key_badges || [],
+          matchTerms: m.match_terms || [],
+          mode: m.mode || undefined,
+        }
+      }),
+    )
+  }
+
+  const handleNewChat = () => {
+    if (loading) return
+    setActiveSessionId(null)
+    setMessages([])
+  }
+
+  const handleDeleteSession = async (sessionId: number, e: React.MouseEvent) => {
+    e.stopPropagation()
+    const ok = await deleteChatSession(sessionId)
+    if (ok) {
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId))
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null)
+        setMessages([])
+      }
+    }
+  }
+
+  const handleLogout = async () => {
+    await logoutUser()
+    setUser(null)
+    setSessions([])
+    setActiveSessionId(null)
+    setMessages([])
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -192,12 +304,13 @@ export default function ChatPage() {
       .map((m) => ({ role: m.role, content: m.text.slice(0, 400) }))
 
     try {
-      const resp = await fetch('/api/chat/ask', {
+      const resp = await authFetch('/api/chat/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: q,
           history: recentHistory,
+          session_id: user ? activeSessionId : null,
           document_id: selectedDocId ? Number(selectedDocId) : null,
           linh_vuc: selectedDomain || null,
           top_k: 5,
@@ -226,6 +339,9 @@ export default function ChatPage() {
           try {
             const ev = JSON.parse(line.slice(6))
             if (ev.type === 'meta') {
+              if (ev.session_id && user) {
+                setActiveSessionId(ev.session_id)
+              }
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === asstId
@@ -243,6 +359,8 @@ export default function ChatPage() {
               setMessages((prev) =>
                 prev.map((m) => (m.id === asstId ? { ...m, text: m.text + ev.text } : m)),
               )
+            } else if (ev.type === 'done' && user) {
+              reloadSessions()
             }
           } catch {
             // ignore malformed chunk
@@ -293,13 +411,52 @@ export default function ChatPage() {
             </p>
           </div>
         </div>
-        <Link
-          to="/admin"
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition"
-        >
-          <Settings className="w-4 h-4" />
-          Trang Quản trị
-        </Link>
+        <div className="flex items-center gap-3">
+          {authReady && (
+            user ? (
+              <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.name}
+                    className="w-6 h-6 rounded-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
+                    {(user.name || user.email).charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <span className="text-xs font-medium text-slate-700 hidden sm:inline max-w-[140px] truncate">
+                  {user.name || user.email}
+                </span>
+                <button
+                  onClick={handleLogout}
+                  title="Đăng xuất"
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-600 transition px-1.5 py-0.5 rounded hover:bg-red-50"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Đăng xuất</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={startGoogleLogin}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium hover:bg-slate-50 hover:border-slate-400 transition shadow-sm"
+              >
+                <GoogleIcon />
+                Đăng nhập với Google
+              </button>
+            )
+          )}
+          <Link
+            to="/admin"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition"
+          >
+            <Settings className="w-4 h-4" />
+            Trang Quản trị
+          </Link>
+        </div>
       </header>
 
       {/* Disclaimer */}
@@ -339,8 +496,71 @@ export default function ChatPage() {
         </select>
       </div>
 
-      {/* Chat Area */}
-      <div className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 flex flex-col">
+      {/* Main Workspace: Sidebar Lịch sử trò chuyện + Chat Area */}
+      <div className="flex-1 flex max-w-7xl w-full mx-auto">
+        {/* Sidebar lưu phiên trò chuyện */}
+        <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white/80 p-3 gap-2">
+          <button
+            onClick={handleNewChat}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Cuộc trò chuyện mới
+          </button>
+
+          {user ? (
+            <div className="flex-1 overflow-y-auto space-y-1 mt-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-2 py-1">
+                Lịch sử đã lưu ({sessions.length})
+              </div>
+              {sessions.length === 0 ? (
+                <p className="text-xs text-slate-500 px-2 py-2">
+                  Chưa có phiên trò chuyện nào. Hãy đặt câu hỏi để tự động lưu.
+                </p>
+              ) : (
+                sessions.map((s) => (
+                  <div
+                    key={s.id}
+                    onClick={() => handleSelectSession(s.id)}
+                    className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg cursor-pointer text-xs transition ${
+                      activeSessionId === s.id
+                        ? 'bg-blue-50 text-blue-900 font-semibold border border-blue-200'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{s.title}</span>
+                    </div>
+                    <button
+                      onClick={(e) => handleDeleteSession(s.id, e)}
+                      title="Xóa cuộc trò chuyện"
+                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-600 p-1 rounded transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2.5">
+              <p className="leading-relaxed">
+                Đăng nhập bằng tài khoản <strong>Google</strong> để tự động lưu và xem lại các phiên trò chuyện của bạn.
+              </p>
+              <button
+                onClick={startGoogleLogin}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 font-medium hover:bg-slate-100 transition"
+              >
+                <GoogleIcon />
+                Đăng nhập với Google
+              </button>
+            </div>
+          )}
+        </aside>
+
+        {/* Chat Area */}
+        <div className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 flex flex-col">
         {info && !info.has_data && (
           <div className="bg-white border border-blue-200 rounded-xl p-6 text-center shadow-sm mb-6">
             <BookOpen className="w-10 h-10 text-blue-600 mx-auto mb-2" />
@@ -523,6 +743,7 @@ export default function ChatPage() {
             Gửi
           </button>
         </form>
+        </div>
       </div>
 
       {/* Multi-page Official National Assembly Document Viewer */}

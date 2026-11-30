@@ -211,3 +211,90 @@ class AppSetting(Base):
     value = Column(Text, nullable=True)
     is_secret = Column(Boolean, default=False)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class User(Base):
+    """Người dùng đăng nhập duy nhất qua Google OAuth."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    google_sub = Column(String(128), nullable=False, unique=True, index=True)
+    email = Column(String(255), nullable=False, unique=True, index=True)
+    name = Column(String(255), nullable=False, default="")
+    avatar_url = Column(String(1000), nullable=True)
+    role = Column(String(30), nullable=False, default="user", index=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=utcnow)
+    last_login_at = Column(DateTime, default=utcnow)
+
+    refresh_tokens = relationship(
+        "RefreshToken",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    chat_sessions = relationship(
+        "ChatSession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="ChatSession.updated_at.desc()",
+    )
+
+
+class RefreshToken(Base):
+    """Lưu hash của Refresh Token để xoay vòng (rotation) và thu hồi khi đăng xuất."""
+
+    __tablename__ = "refresh_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    user = relationship("User", back_populates="refresh_tokens")
+
+
+class ChatSession(Base):
+    """Phiên trò chuyện đã lưu của người dùng đã đăng nhập."""
+
+    __tablename__ = "chat_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title = Column(String(255), nullable=False, default="Cuộc trò chuyện mới")
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, index=True)
+
+    user = relationship("User", back_populates="chat_sessions")
+    messages = relationship(
+        "ChatMessage",
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="ChatMessage.id.asc()",
+    )
+
+
+class ChatMessage(Base):
+    """Tin nhắn trong một phiên trò chuyện đã lưu."""
+
+    __tablename__ = "chat_messages"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(
+        Integer, ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role = Column(String(20), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False, default="")
+    citations = Column(JSON, default=list)
+    key_badges = Column(JSON, default=list)
+    match_terms = Column(JSON, default=list)
+    mode = Column(String(30), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    session = relationship("ChatSession", back_populates="messages")

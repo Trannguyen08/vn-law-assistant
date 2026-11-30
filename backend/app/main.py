@@ -6,7 +6,7 @@ import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import catalog, chat, dashboard, documents, exports, jobs
+from app.api import auth, catalog, chat, dashboard, documents, exports, jobs
 from app.core.config import settings
 from app.core.database import SessionLocal, init_db
 from app.core.logging import setup_logging
@@ -68,6 +68,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
+app.include_router(auth.callback_router)
 app.include_router(catalog.router)
 app.include_router(jobs.router)
 app.include_router(documents.router)

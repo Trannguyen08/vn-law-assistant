@@ -23,6 +23,16 @@ class Settings(BaseSettings):
 
     admin_token: str = "admin123"
 
+    # Google OAuth & JWT (chỉ hỗ trợ đăng nhập bằng Google)
+    auth_google_client_id: str = ""
+    auth_google_client_secret: str = ""
+    auth_google_redirect_uri: str = "http://localhost:5173/auth-api/google/callback"
+    frontend_url: str = "http://localhost:5173"
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 30
+    jwt_refresh_token_expire_days: int = 7
+
     anthropic_api_key: str = ""
     claude_model: str = "claude-3-5-sonnet-20241022"
     gemini_api_key: str = ""
