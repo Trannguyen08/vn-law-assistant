@@ -44,7 +44,11 @@ def chat_info(db: Session = Depends(get_db)):
         "has_data": total_chunks > 0,
         "total_documents": len(docs),
         "total_chunks": total_chunks,
-        "mode": "claude" if settings.anthropic_api_key else "extractive",
+        "mode": (
+            "gemini"
+            if settings.gemini_api_key
+            else ("claude" if settings.anthropic_api_key else "extractive")
+        ),
         "domains": domains,
         "documents": [
             {"id": d.id, "ten": d.ten, "so_hieu": d.so_hieu, "linh_vuc": d.linh_vuc}
@@ -61,6 +65,7 @@ def ask_legal_question(payload: ChatRequest, db: Session = Depends(get_db)):
         stream_rag_answer(
             db,
             question=payload.question,
+            history=payload.history,
             document_id=payload.document_id,
             linh_vuc=payload.linh_vuc,
             top_k=payload.top_k,

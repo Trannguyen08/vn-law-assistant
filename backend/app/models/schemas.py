@@ -178,6 +178,7 @@ class ExportHistoryOut(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str
+    history: List[Dict[str, str]] = Field(default_factory=list)
     document_id: Optional[int] = None
     linh_vuc: Optional[str] = None
     top_k: int = 5

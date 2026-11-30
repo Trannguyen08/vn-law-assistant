@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
-from typing import Any, Dict, Generator, List, Optional
+import time
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.db_models import Chunk, Document, LegalNode
 from app.pipeline.index import VI_STOPWORDS, search_index
+from app.retrieval.config import get_retrieval_config
 
 logger = logging.getLogger(__name__)
 
@@ -85,28 +89,12 @@ def _extract_key_badges(citations: List[Dict[str, Any]], keywords: List[str]) ->
     return badges
 
 
-def retrieve_citations(
-    db: Session,
-    question: str,
-    document_id: Optional[int] = None,
-    linh_vuc: Optional[str] = None,
-    top_k: int = 5,
-) -> List[Dict[str, Any]]:
-    """Truy xuất các đoạn luật liên quan kèm thông tin trích dẫn & từ khóa highlight."""
-    hits = search_index.search(
-        db,
-        query=question,
-        top_k=top_k,
-        document_id=document_id,
-        linh_vuc=linh_vuc,
-    )
-    keywords = extract_query_keywords(question)
+def _format_hits_to_citations(hits: List[Dict[str, Any]], keywords: List[str]) -> List[Dict[str, Any]]:
     citations = []
     for h in hits:
-        # Lấy số Điều từ citation (vd: "Điều 25 — Bộ luật Lao động 2019")
-        dieu_m = re.search(r"Điều\s+(\d+[a-z]?)", h["citation"])
-        dieu_so = dieu_m.group(1) if dieu_m else None
-        key_lines = _extract_best_sentences(h["content"], keywords, max_sentences=2)
+        dieu_m = re.search(r"Điều\s+(\d+[a-z]?)", h.get("citation") or "")
+        dieu_so = h.get("dieu") or (dieu_m.group(1) if dieu_m else None)
+        key_lines = _extract_best_sentences(h.get("content") or "", keywords, max_sentences=2)
         citations.append({
             "chunk_id": h["chunk_id"],
             "document_id": h["document_id"],
@@ -115,12 +103,89 @@ def retrieve_citations(
             "co_quan_ban_hanh": "Quốc hội",
             "dieu_so": dieu_so,
             "citation": h["citation"],
+            "structure_path": h.get("structure_path") or h["citation"],
+            "tinh_trang_hieu_luc": h.get("tinh_trang_hieu_luc") or "Còn hiệu lực",
+            "effective_warning": h.get("effective_warning"),
+            "parent_article_content": h.get("parent_article_content"),
             "url": h["url"],
             "snippet": h["content"],
-            "key_excerpt": " ".join(key_lines) if key_lines else h["content"][:280],
+            "key_excerpt": " ".join(key_lines) if key_lines else (h["content"] or "")[:280],
             "match_terms": keywords[:8],
             "score": h["score"],
         })
+    return citations
+
+
+def retrieve_citations_with_meta(
+    db: Session,
+    question: str,
+    *,
+    history: Optional[List[Dict[str, str]]] = None,
+    document_id: Optional[int] = None,
+    linh_vuc: Optional[str] = None,
+    top_k: int = 5,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Truy xuất các đoạn luật liên quan theo cấu hình `semantic` hoặc `legacy` (giữ code cũ để rollback)."""
+    rcfg = get_retrieval_config()
+    keywords = extract_query_keywords(question)
+    use_semantic = (rcfg.mode or "semantic").lower() == "semantic" and settings.app_env != "test"
+
+    if use_semantic:
+        try:
+            from app.retrieval.pipeline import get_semantic_pipeline
+
+            pipeline = get_semantic_pipeline()
+            res = pipeline.retrieve(
+                db,
+                question=question,
+                history=history,
+                document_id=document_id,
+                linh_vuc=linh_vuc,
+                top_k=top_k,
+            )
+            citations = _format_hits_to_citations(res["hits"], keywords)
+            return citations, {
+                "retrieval_mode": "semantic",
+                "query_info": res.get("query_info") or {},
+                "warnings": res.get("warnings") or [],
+                "timings_ms": res.get("timings_ms") or {},
+            }
+        except Exception as exc:
+            logger.warning("Semantic retrieval lỗi (%s) -> fallback sang legacy BM25.", exc)
+
+    t0 = time.perf_counter()
+    hits = search_index.search(
+        db,
+        query=question,
+        top_k=top_k,
+        document_id=document_id,
+        linh_vuc=linh_vuc,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    citations = _format_hits_to_citations(hits, keywords)
+    return citations, {
+        "retrieval_mode": "legacy",
+        "query_info": {"original_question": question},
+        "warnings": [],
+        "timings_ms": {"search_ms": elapsed_ms, "total_retrieval_ms": elapsed_ms},
+    }
+
+
+def retrieve_citations(
+    db: Session,
+    question: str,
+    document_id: Optional[int] = None,
+    linh_vuc: Optional[str] = None,
+    top_k: int = 5,
+) -> List[Dict[str, Any]]:
+    """Truy xuất các đoạn luật liên quan kèm thông tin trích dẫn & từ khóa highlight."""
+    citations, _meta = retrieve_citations_with_meta(
+        db,
+        question=question,
+        document_id=document_id,
+        linh_vuc=linh_vuc,
+        top_k=top_k,
+    )
     return citations
 
 
@@ -317,16 +382,88 @@ def build_paginated_official_document(
     }
 
 
+GROUNDED_SYSTEM_PROMPT = (
+    "Bạn là trợ lý tra cứu văn bản pháp luật Việt Nam chính xác, trung thực và dễ hiểu.\n"
+    "QUY TẮC BẮT BUỘC:\n"
+    "1. CHỈ sử dụng thông tin từ các đoạn luật được cung cấp trong phần NGỮ CẢNH PHÁP LÝ. "
+    "TUYỆT ĐỐI KHÔNG tự suy diễn hay bịa đặt điều luật không có trong ngữ cảnh.\n"
+    "2. Mở đầu bằng mục `### Điểm chính cần lưu ý` tóm tắt ngắn gọn, **in đậm** các con số/thời hạn/quy định quan trọng.\n"
+    "3. Mọi nhận định pháp lý BẮT BUỘC trích dẫn rõ: Tên văn bản, số hiệu (nếu có), Điều, Khoản tương ứng.\n"
+    "4. Nếu ngữ cảnh có cảnh báo văn bản 'Hết hiệu lực' hoặc 'Hết hiệu lực một phần', phải nhắc rõ cảnh báo hiệu lực này cho người dùng.\n"
+    "5. Nếu ngữ cảnh không đủ căn cứ để trả lời câu hỏi, hãy nói rõ 'Chưa tìm thấy căn cứ pháp lý đủ rõ trong dữ liệu hiện có' và dừng lại, không đoán.\n"
+    f"6. Luôn kết thúc câu trả lời bằng dòng lưu ý: *{DISCLAIMER}*\n"
+    "7. Trình bày gọn đẹp bằng Markdown tiếng Việt."
+)
+
+
+def _build_llm_context(citations: List[Dict[str, Any]], warnings: List[str]) -> str:
+    context_blocks = []
+    for idx, c in enumerate(citations, start=1):
+        status = c.get("tinh_trang_hieu_luc") or "Còn hiệu lực"
+        header = (
+            f"[Nguồn {idx}] {c['citation']} | Số hiệu: {c.get('so_hieu') or 'N/A'} | "
+            f"Tình trạng: {status} | URL: {c['url']}"
+        )
+        body = c["snippet"]
+        if c.get("parent_article_content") and c["parent_article_content"] != body:
+            body = f"{body}\n\n[Ngữ cảnh Điều cha liên quan]:\n{c['parent_article_content']}"
+        context_blocks.append(f"{header}\n{body}")
+    text = "\n\n---\n\n".join(context_blocks)
+    if warnings:
+        text = "CẢNH BÁO HIỆU LỰC:\n" + "\n".join(f"- {w}" for w in warnings) + "\n\n" + text
+    return text
+
+
+def _call_gemini_answer(question: str, context_text: str) -> str:
+    """Gọi Gemini API (truyền key qua header x-goog-api-key) để sinh câu trả lời có căn cứ."""
+    rcfg = get_retrieval_config()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY chưa được cấu hình")
+    model = str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
+    timeout = float(rcfg.llm.get("timeout_seconds", 30.0))
+    temperature = float(rcfg.llm.get("temperature", 0.1))
+    max_tokens = int(rcfg.llm.get("max_tokens", 1500))
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+    payload = {
+        "systemInstruction": {"parts": [{"text": GROUNDED_SYSTEM_PROMPT}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": f"NGỮ CẢNH PHÁP LÝ:\n{context_text}\n\nCÂU HỎI CỦA NGƯỜI DÙNG:\n{question}"
+                    }
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": temperature,
+            "maxOutputTokens": max_tokens,
+        },
+    }
+    resp = httpx.post(url, headers=headers, json=payload, timeout=timeout)
+    resp.raise_for_status()
+    data = resp.json()
+    answer = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    if DISCLAIMER.lower() not in answer.lower():
+        answer = f"{answer}\n\n---\n*{DISCLAIMER}*"
+    return answer
+
+
 def stream_rag_answer(
     db: Session,
     question: str,
+    history: Optional[List[Dict[str, str]]] = None,
     document_id: Optional[int] = None,
     linh_vuc: Optional[str] = None,
     top_k: int = 5,
 ) -> Generator[str, None, None]:
     """
     Generator phát sự kiện SSE (Server-Sent Events):
-    - event: meta -> danh sách trích dẫn + key_badges + match_terms + trạng thái dữ liệu
+    - event: meta -> danh sách trích dẫn + key_badges + match_terms + warnings + timings_ms
     - event: token -> từng đoạn văn bản câu trả lời
     - event: done -> kết thúc
     """
@@ -339,20 +476,29 @@ def stream_rag_answer(
         return
 
     keywords = extract_query_keywords(question)
-    citations = retrieve_citations(
+    citations, r_meta = retrieve_citations_with_meta(
         db,
         question=question,
+        history=history,
         document_id=document_id,
         linh_vuc=linh_vuc,
         top_k=top_k,
     )
     key_badges = _extract_key_badges(citations, keywords)
+    warnings = r_meta.get("warnings") or []
+    timings = dict(r_meta.get("timings_ms") or {})
+
+    has_gemini = bool(os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip())
+    active_mode = "gemini" if has_gemini else ("claude" if settings.anthropic_api_key else "extractive")
 
     meta_payload = {
         "type": "meta",
         "citations": citations,
         "has_data": True,
-        "mode": "claude" if settings.anthropic_api_key else "extractive",
+        "mode": active_mode,
+        "retrieval_mode": r_meta.get("retrieval_mode", "legacy"),
+        "warnings": warnings,
+        "timings_ms": timings,
         "key_badges": key_badges,
         "match_terms": keywords[:10],
         "disclaimer": DISCLAIMER,
@@ -360,37 +506,39 @@ def stream_rag_answer(
     yield f"data: {json.dumps(meta_payload, ensure_ascii=False)}\n\n"
 
     if not citations:
-        yield f"data: {json.dumps({'type': 'token', 'text': OUT_OF_SCOPE_MSG}, ensure_ascii=False)}\n\n"
+        no_basis_text = f"{OUT_OF_SCOPE_MSG}\n\n---\n*{DISCLAIMER}*"
+        yield f"data: {json.dumps({'type': 'token', 'text': no_basis_text}, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
         return
 
-    # Nếu có Claude API key -> gọi Claude streaming
+    context_text = _build_llm_context(citations, warnings)
+
+    # 1. Ưu tiên Gemini API (theo cấu hình người dùng)
+    if has_gemini and settings.app_env != "test":
+        try:
+            t_gen = time.perf_counter()
+            answer = _call_gemini_answer(question, context_text)
+            gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
+            logger.info("RAG generate (Gemini) xong trong %.1fms", gen_ms)
+            chunk_size = 80
+            for i in range(0, len(answer), chunk_size):
+                yield f"data: {json.dumps({'type': 'token', 'text': answer[i : i + chunk_size]}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+            return
+        except Exception as exc:
+            logger.warning("Gemini API lỗi (%s), chuyển sang fallback.", exc)
+
+    # 2. Claude API nếu có key
     if settings.anthropic_api_key:
         try:
             from anthropic import Anthropic
 
+            t_gen = time.perf_counter()
             client = Anthropic(api_key=settings.anthropic_api_key)
-            context_blocks = []
-            for idx, c in enumerate(citations, start=1):
-                context_blocks.append(
-                    f"[Nguồn {idx}] {c['citation']} | Số hiệu: {c.get('so_hieu') or 'N/A'} | URL: {c['url']}\n{c['snippet']}"
-                )
-            context_text = "\n\n---\n\n".join(context_blocks)
-
-            system_prompt = (
-                "Bạn là trợ lý tra cứu văn bản pháp luật Việt Nam chính xác và trung thực.\n"
-                "QUY TẮC BẮT BUỘC:\n"
-                "1. Chỉ trả lời dựa trên các đoạn văn bản luật được cung cấp trong phần NGỮ CẢNH.\n"
-                "2. Mở đầu bằng mục `### Điểm chính cần lưu ý` tóm tắt ngắn gọn, **in đậm** các con số/thời hạn/quy định quan trọng nhất.\n"
-                "3. Mọi nhận định pháp lý bắt buộc trích dẫn rõ tên luật, số hiệu, Điều/Khoản tương ứng.\n"
-                "4. Nếu ngữ cảnh không chứa căn cứ để trả lời câu hỏi, hãy nói rõ là không tìm thấy căn cứ trong dữ liệu hiện có, TUYỆT ĐỐI KHÔNG tự bịa đặt điều luật.\n"
-                "5. Trình bày gọn đẹp bằng Markdown tiếng Việt."
-            )
-
             with client.messages.stream(
                 model=settings.claude_model,
                 max_tokens=1500,
-                system=system_prompt,
+                system=GROUNDED_SYSTEM_PROMPT,
                 messages=[
                     {
                         "role": "user",
@@ -400,14 +548,19 @@ def stream_rag_answer(
             ) as stream:
                 for text_delta in stream.text_stream:
                     yield f"data: {json.dumps({'type': 'token', 'text': text_delta}, ensure_ascii=False)}\n\n"
-
+            logger.info("RAG generate (Claude) xong trong %.1fms", (time.perf_counter() - t_gen) * 1000.0)
             yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
             return
         except Exception as exc:
             logger.warning("Claude API streaming lỗi, chuyển sang extractive fallback: %s", exc)
 
-    # Extractive fallback (streaming mượt)
+    # 3. Extractive fallback (luôn kèm cảnh báo hiệu lực nếu có + disclaimer)
     answer = _build_extractive_answer(question, citations, keywords)
+    if warnings:
+        warn_block = "\n".join(f"> ⚠️ {w}" for w in warnings)
+        answer = f"{warn_block}\n\n{answer}"
+    answer = f"{answer}\n\n---\n*{DISCLAIMER}*"
+
     chunk_size = 70
     for i in range(0, len(answer), chunk_size):
         piece = answer[i : i + chunk_size]
