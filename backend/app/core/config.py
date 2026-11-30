@@ -25,6 +25,8 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str = ""
     claude_model: str = "claude-3-5-sonnet-20241022"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.1-flash-lite"
     enable_llm_labeling: bool = False
 
     crawl_rate_limit_rps: float = 1.0

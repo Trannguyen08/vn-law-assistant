@@ -1,0 +1,67 @@
+# Từ điển đồng nghĩa pháp lý Việt Nam (đời thường <-> thuật ngữ pháp lý)
+# Dùng để mở rộng truy vấn và hỗ trợ fallback khi không có LLM.
+
+synonyms:
+  # Lao động
+  - colloquial: ["đuổi việc", "sa thải", "cho nghỉ việc", "cắt hợp đồng"]
+    legal: ["đơn phương chấm dứt hợp đồng lao động", "kỷ luật sa thải", "thời hạn báo trước"]
+  - colloquial: ["xin nghỉ việc", "bỏ việc", "nghỉ ngang", "tự nghỉ"]
+    legal: ["người lao động đơn phương chấm dứt hợp đồng lao động", "báo trước"]
+  - colloquial: ["thử việc", "lương thử việc"]
+    legal: ["thời gian thử việc", "tiền lương trong thời gian thử việc"]
+  - colloquial: ["nghỉ phép", "nghỉ lễ", "nghỉ tết", "nghỉ thai sản", "đẻ con"]
+    legal: ["nghỉ hằng năm", "nghỉ lễ, tết", "chế độ thai sản", "nghỉ thai sản"]
+  - colloquial: ["làm thêm giờ", "tăng ca", "ot"]
+    legal: ["làm thêm giờ", "tiền lương làm thêm giờ"]
+  - colloquial: ["sếp", "chủ công ty", "ông chủ", "người thuê"]
+    legal: ["người sử dụng lao động"]
+  - colloquial: ["nhân viên", "người đi làm", "công nhân"]
+    legal: ["người lao động"]
+
+  # Hôn nhân & Gia đình
+  - colloquial: ["cưới", "cưới xin", "lấy vợ", "lấy chồng", "đăng ký kết hôn"]
+    legal: ["điều kiện kết hôn", "đăng ký kết hôn"]
+  - colloquial: ["ly dị", "bỏ nhau", "chia tay vợ chồng"]
+    legal: ["ly hôn", "quyền yêu cầu giải quyết ly hôn"]
+  - colloquial: ["ngoại tình", "cặp bồ", "có bồ"]
+    legal: ["chung sống như vợ chồng với người khác", "vi phạm chế độ hôn nhân một vợ một chồng"]
+  - colloquial: ["vợ đang bầu", "mang bầu", "có thai", "mới sinh con"]
+    legal: ["vợ đang có thai, sinh con hoặc đang nuôi con dưới 12 tháng tuổi"]
+  - colloquial: ["chia tài sản", "tài sản vợ chồng", "của chung"]
+    legal: ["tài sản chung của vợ chồng", "chia tài sản khi ly hôn"]
+
+  # Đất đai & Nhà ở & BĐS
+  - colloquial: ["sổ đỏ", "sổ hồng", "giấy tờ nhà đất"]
+    legal: ["Giấy chứng nhận quyền sử dụng đất, quyền sở hữu tài sản gắn liền với đất"]
+  - colloquial: ["mua đất", "bán đất", "sang tên đất"]
+    legal: ["chuyển nhượng quyền sử dụng đất", "điều kiện thực hiện quyền chuyển nhượng"]
+  - colloquial: ["thu hồi đất", "đền bù đất", "giải tỏa"]
+    legal: ["thu hồi đất", "bồi thường, hỗ trợ, tái định cư"]
+  - colloquial: ["chung cư", "nhà chung cư", "mua nhà ở xã hội"]
+    legal: ["nhà ở", "sở hữu nhà ở", "dự án đầu tư xây dựng nhà ở"]
+
+  # Dân sự & Sở hữu trí tuệ
+  - colloquial: ["người lớn", "đủ tuổi chịu trách nhiệm"]
+    legal: ["người thành niên", "năng lực hành vi dân sự đầy đủ"]
+  - colloquial: ["vay nặng lãi", "lãi suất vay", "cho vay tiền"]
+    legal: ["hợp đồng vay tài sản", "lãi suất vay thỏa thuận"]
+  - colloquial: ["chia gia tài", "di chúc", "thừa kế"]
+    legal: ["thừa kế theo pháp luật", "hàng thừa kế", "di chúc"]
+  - colloquial: ["bản quyền", "ăn cắp ý tưởng", "đạo nhạc", "sáng chế"]
+    legal: ["quyền tác giả", "quyền sở hữu công nghiệp", "quyền sở hữu trí tuệ"]
+
+  # Doanh nghiệp & Đầu tư
+  - colloquial: ["mở công ty", "lập công ty", "kinh doanh riêng"]
+    legal: ["thành lập doanh nghiệp", "quyền thành lập và quản lý doanh nghiệp"]
+  - colloquial: ["góp vốn", "vốn điều lệ"]
+    legal: ["thời hạn góp vốn thành lập doanh nghiệp", "vốn điều lệ"]
+
+  # Giao thông
+  - colloquial: ["bằng lái xe", "trừ điểm bằng lái", "tước bằng lái"]
+    legal: ["giấy phép lái xe", "điểm của giấy phép lái xe"]
+  - colloquial: ["uống rượu lái xe", "nồng độ cồn", "say xỉn lái xe"]
+    legal: ["điều khiển phương tiện tham gia giao thông đường bộ mà trong máu hoặc hơi thở có nồng độ cồn"]
+
+  # An ninh mạng
+  - colloquial: ["bôi nhọ trên mạng", "tin giả", "xúc phạm trên facebook", "lừa đảo mạng"]
+    legal: ["hành vi bị nghiêm cấm về an ninh mạng", "thông tin sai sự thật", "không gian mạng"]

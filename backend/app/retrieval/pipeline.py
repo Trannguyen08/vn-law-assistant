@@ -78,9 +78,12 @@ class SemanticRetrievalPipeline:
         if not self.use_legal_rules:
             return None
         if self._legal_postprocessor is None:
-            from app.retrieval.legal_postprocessor import LegalPostProcessor
+            try:
+                from app.retrieval.legal_postprocessor import LegalPostProcessor
 
-            self._legal_postprocessor = LegalPostProcessor(self.config)
+                self._legal_postprocessor = LegalPostProcessor(self.config)
+            except ImportError:
+                return None
         return self._legal_postprocessor
 
     def ensure_ready(self, db: Session) -> None:
@@ -134,24 +137,45 @@ class SemanticRetrievalPipeline:
 
         # 2. Hybrid Search (FAISS + BM25 + RRF)
         t1 = time.perf_counter()
-        rerank_input_k = int(self.config.reranker.get("input_top_k", 35))
+        rerank_input_k = int(self.config.reranker.get("input_top_k", 30))
         final_k = int(top_k or self.config.reranker.get("output_top_k", 6))
         search_k = max(rerank_input_k, final_k) if self.use_reranker else final_k
 
-        candidates = self.hybrid.search_multi_queries(
-            db,
-            queries=queries,
-            top_k=search_k,
-            document_id=document_id,
-            linh_vuc=effective_domain,
-        )
-        # Fallback: nếu auto domain filter trả về quá ít kết quả (< 3), tìm lại toàn bộ không filter domain
-        if len(candidates) < 3 and effective_domain and not linh_vuc:
-            logger.info(
-                "Auto domain filter '%s' chỉ trả %d kết quả -> fallback tìm toàn bộ.",
-                effective_domain,
-                len(candidates),
+        if linh_vuc:
+            # Người dùng chọn lọc tường minh -> hard filter theo lĩnh vực
+            candidates = self.hybrid.search_multi_queries(
+                db,
+                queries=queries,
+                top_k=search_k,
+                document_id=document_id,
+                linh_vuc=linh_vuc,
             )
+        elif effective_domain:
+            # Tự động phân loại lĩnh vực có độ tin cậy cao -> kết hợp RRF giữa nhánh lọc lĩnh vực và nhánh toàn cục
+            # để vừa ưu tiên đúng lĩnh vực vừa không bị mất tài liệu nếu nhãn DB hơi khác
+            from app.retrieval.hybrid_retriever import reciprocal_rank_fusion
+
+            domain_hits = self.hybrid.search_multi_queries(
+                db,
+                queries=queries[:3],
+                top_k=search_k,
+                document_id=document_id,
+                linh_vuc=effective_domain,
+            )
+            global_hits = self.hybrid.search_multi_queries(
+                db,
+                queries=queries,
+                top_k=search_k,
+                document_id=document_id,
+                linh_vuc=None,
+            )
+            rrf_k = int(self.config.hybrid.get("rrf_k", 60))
+            candidates = reciprocal_rank_fusion(
+                [(domain_hits, 0.8), (global_hits, 1.0)],
+                rrf_k=rrf_k,
+                top_k=search_k,
+            )
+        else:
             candidates = self.hybrid.search_multi_queries(
                 db,
                 queries=queries,
@@ -159,7 +183,6 @@ class SemanticRetrievalPipeline:
                 document_id=document_id,
                 linh_vuc=None,
             )
-            qu_info["applied_domain_filter"] = None
 
         timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
 
