@@ -19,3 +19,6 @@ anthropic>=0.34.0
 python-multipart>=0.0.9
 pytest>=8.3.0
 pytest-asyncio>=0.24.0
+
+faiss-cpu>=1.8.0
+sentence-transformers>=3.0.0

@@ -1,0 +1,216 @@
+"""Pipeline điều phối truy hồi ngữ nghĩa: Query Understanding -> Hybrid Search -> Rerank -> Legal Post-processing."""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy.orm import Session
+
+from app.retrieval.config import RetrievalConfig, get_retrieval_config
+from app.retrieval.hybrid_retriever import HybridRetriever
+
+logger = logging.getLogger(__name__)
+
+
+class SemanticRetrievalPipeline:
+    """Điều phối toàn bộ tầng truy hồi và ghi nhận độ trễ từng bước (ms)."""
+
+    def __init__(
+        self,
+        config: Optional[RetrievalConfig] = None,
+        *,
+        use_reranker: Optional[bool] = None,
+        use_query_understanding: Optional[bool] = None,
+        use_legal_rules: Optional[bool] = None,
+    ):
+        self.config = config or get_retrieval_config()
+        self.hybrid = HybridRetriever(self.config)
+
+        self.use_reranker = (
+            bool(self.config.reranker.get("enabled", True))
+            if use_reranker is None
+            else use_reranker
+        )
+        self.use_query_understanding = (
+            bool(self.config.query_understanding.get("enabled", True))
+            if use_query_understanding is None
+            else use_query_understanding
+        )
+        self.use_legal_rules = True if use_legal_rules is None else use_legal_rules
+
+        self._reranker = None
+        self._query_understander = None
+        self._legal_postprocessor = None
+
+    @classmethod
+    def from_mode(cls, mode: str, config: Optional[RetrievalConfig] = None) -> "SemanticRetrievalPipeline":
+        """Khởi tạo pipeline theo preset đánh giá: hybrid | rerank | full."""
+        cfg = config or get_retrieval_config()
+        if mode == "hybrid":
+            return cls(cfg, use_reranker=False, use_query_understanding=False, use_legal_rules=False)
+        if mode == "rerank":
+            return cls(cfg, use_reranker=True, use_query_understanding=False, use_legal_rules=False)
+        if mode == "full":
+            return cls(cfg, use_reranker=True, use_query_understanding=True, use_legal_rules=True)
+        raise ValueError(f"Unsupported retrieval mode: {mode}")
+
+    def _get_reranker(self):
+        if not self.use_reranker:
+            return None
+        if self._reranker is None:
+            from app.retrieval.reranker import CrossEncoderReranker
+
+            self._reranker = CrossEncoderReranker(self.config)
+        return self._reranker
+
+    def _get_query_understander(self):
+        if not self.use_query_understanding:
+            return None
+        if self._query_understander is None:
+            from app.retrieval.query_understanding import QueryUnderstander
+
+            self._query_understander = QueryUnderstander(self.config)
+        return self._query_understander
+
+    def _get_legal_postprocessor(self):
+        if not self.use_legal_rules:
+            return None
+        if self._legal_postprocessor is None:
+            from app.retrieval.legal_postprocessor import LegalPostProcessor
+
+            self._legal_postprocessor = LegalPostProcessor(self.config)
+        return self._legal_postprocessor
+
+    def ensure_ready(self, db: Session) -> None:
+        self.hybrid.ensure_ready(db)
+        if self.use_reranker:
+            reranker = self._get_reranker()
+            if reranker is not None:
+                reranker.ensure_loaded()
+
+    def retrieve(
+        self,
+        db: Session,
+        *,
+        question: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        document_id: Optional[int] = None,
+        linh_vuc: Optional[str] = None,
+        top_k: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Chạy full retrieval pipeline và trả về hits + metadata phân tích + timings_ms."""
+        timings: Dict[str, float] = {
+            "rewrite_ms": 0.0,
+            "search_ms": 0.0,
+            "rerank_ms": 0.0,
+            "postprocess_ms": 0.0,
+        }
+        t_total = time.perf_counter()
+
+        # 1. Query Understanding
+        queries = [question]
+        effective_domain = linh_vuc
+        qu_info: Dict[str, Any] = {
+            "original_question": question,
+            "standalone_question": question,
+            "legal_query": question,
+            "search_queries": [question],
+            "predicted_domain": None,
+            "domain_confidence": 0.0,
+            "applied_domain_filter": linh_vuc,
+        }
+
+        if self.use_query_understanding:
+            t0 = time.perf_counter()
+            qu = self._get_query_understander()
+            if qu is not None:
+                qu_info = qu.understand(question, history=history, explicit_domain=linh_vuc)
+                queries = qu_info.get("search_queries") or [question]
+                if not effective_domain and qu_info.get("applied_domain_filter"):
+                    effective_domain = qu_info["applied_domain_filter"]
+            timings["rewrite_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+        # 2. Hybrid Search (FAISS + BM25 + RRF)
+        t1 = time.perf_counter()
+        rerank_input_k = int(self.config.reranker.get("input_top_k", 35))
+        final_k = int(top_k or self.config.reranker.get("output_top_k", 6))
+        search_k = max(rerank_input_k, final_k) if self.use_reranker else final_k
+
+        candidates = self.hybrid.search_multi_queries(
+            db,
+            queries=queries,
+            top_k=search_k,
+            document_id=document_id,
+            linh_vuc=effective_domain,
+        )
+        # Fallback: nếu auto domain filter trả về quá ít kết quả (< 3), tìm lại toàn bộ không filter domain
+        if len(candidates) < 3 and effective_domain and not linh_vuc:
+            logger.info(
+                "Auto domain filter '%s' chỉ trả %d kết quả -> fallback tìm toàn bộ.",
+                effective_domain,
+                len(candidates),
+            )
+            candidates = self.hybrid.search_multi_queries(
+                db,
+                queries=queries,
+                top_k=search_k,
+                document_id=document_id,
+                linh_vuc=None,
+            )
+            qu_info["applied_domain_filter"] = None
+
+        timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
+
+        # 3. Cross-Encoder Reranker
+        hits = candidates
+        if self.use_reranker and candidates:
+            t2 = time.perf_counter()
+            reranker = self._get_reranker()
+            if reranker is not None:
+                rerank_query = qu_info.get("legal_query") or qu_info.get("standalone_question") or question
+                hits = reranker.rerank(
+                    query=rerank_query,
+                    candidates=candidates[:rerank_input_k],
+                    top_k=final_k,
+                )
+            timings["rerank_ms"] = round((time.perf_counter() - t2) * 1000.0, 2)
+        else:
+            hits = candidates[:final_k]
+
+        # 4. Legal Post-Processing (hiệu lực, mở rộng Điều cha, cảnh báo)
+        warnings: List[str] = []
+        if self.use_legal_rules and hits:
+            t3 = time.perf_counter()
+            pp = self._get_legal_postprocessor()
+            if pp is not None:
+                hits, warnings = pp.process(db, hits)
+            timings["postprocess_ms"] = round((time.perf_counter() - t3) * 1000.0, 2)
+
+        timings["total_retrieval_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
+        logger.info(
+            "Retrieval done | rewrite=%.1fms search=%.1fms rerank=%.1fms post=%.1fms total=%.1fms hits=%d",
+            timings["rewrite_ms"],
+            timings["search_ms"],
+            timings["rerank_ms"],
+            timings["postprocess_ms"],
+            timings["total_retrieval_ms"],
+            len(hits),
+        )
+        return {
+            "hits": hits,
+            "query_info": qu_info,
+            "warnings": warnings,
+            "timings_ms": timings,
+        }
+
+
+_singleton_pipeline: Optional[SemanticRetrievalPipeline] = None
+
+
+def get_semantic_pipeline() -> SemanticRetrievalPipeline:
+    global _singleton_pipeline
+    if _singleton_pipeline is None:
+        _singleton_pipeline = SemanticRetrievalPipeline()
+    return _singleton_pipeline

@@ -13,13 +13,12 @@ chunking:
 
 embedding:
   # Model embedding tiếng Việt:
-  # - "intfloat/multilingual-e5-base" (tối ưu cho RTX 3050 4GB VRAM / CPU, chất lượng tiếng Việt tốt)
-  # - "intfloat/multilingual-e5-small" (nhẹ, nhanh hơn)
-  # - "BAAI/bge-m3" (nặng hơn ~2.2GB)
-  model_name: intfloat/multilingual-e5-base
+  # - "intfloat/multilingual-e5-small" (nhẹ, nhanh trên CPU/laptop, 384-dim, chất lượng tiếng Việt cao)
+  # - "intfloat/multilingual-e5-base" hoặc "BAAI/bge-m3" (khi bật PyTorch CUDA trên GPU)
+  model_name: intfloat/multilingual-e5-small
   device: auto  # auto | cuda | cpu
-  batch_size: 32
-  max_passage_chars: 1400
+  batch_size: 64
+  max_passage_chars: 900
   # Tiền tố bắt buộc cho dòng model e5; tự động bỏ qua nếu không phải model e5
   query_prefix: "query: "
   passage_prefix: "passage: "
@@ -45,12 +44,12 @@ hybrid:
 
 reranker:
   enabled: true
-  # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt rất tốt
-  model_name: BAAI/bge-reranker-v2-m3
+  # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt (nhanh trên CPU; đổi sang "BAAI/bge-reranker-v2-m3" khi cài PyTorch CUDA)
+  model_name: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
   device: auto  # auto | cuda | cpu
-  batch_size: 16
-  max_doc_chars: 1200
-  input_top_k: 35
+  batch_size: 32
+  max_doc_chars: 800
+  input_top_k: 30
   output_top_k: 6
 
 query_understanding:
