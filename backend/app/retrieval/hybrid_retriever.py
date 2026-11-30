@@ -62,12 +62,7 @@ class HybridRetriever:
         self._bm25: Optional[BM25Okapi] = None
         self._items: List[Dict[str, Any]] = []
 
-    def ensure_ready(self, db: Session) -> None:
-        """Đảm bảo cả FAISS index và BM25 pre-tokenized đã nạp vào RAM."""
-        self.vector_store.ensure_loaded(db)
-        if self._bm25 is not None and len(self._items) == len(self.vector_store.items):
-            return
-
+    def _refresh_bm25_from_store(self) -> None:
         self._items = list(self.vector_store.items)
         corpus_tokens: List[List[str]] = []
         for it in self._items:
@@ -79,6 +74,31 @@ class HybridRetriever:
             toks = _tokenize_vi(searchable)
             corpus_tokens.append(toks if toks else ["empty"])
         self._bm25 = BM25Okapi(corpus_tokens) if corpus_tokens else None
+
+    def ensure_ready(self, db: Session) -> None:
+        """Đảm bảo cả FAISS index và BM25 pre-tokenized đã nạp vào RAM."""
+        self.vector_store.ensure_loaded(db)
+        if self._bm25 is not None and len(self._items) == len(self.vector_store.items):
+            return
+        self._refresh_bm25_from_store()
+
+    def sync_documents(self, db: Session, document_ids: List[int]) -> Dict[str, Any]:
+        """Cập nhật tăng dần FAISS + làm mới BM25 cho các văn bản mới crawl."""
+        stats = self.vector_store.upsert_documents(db, document_ids)
+        self._refresh_bm25_from_store()
+        return stats
+
+    def remove_documents(self, document_ids: List[int]) -> Dict[str, Any]:
+        """Xóa các văn bản khỏi FAISS + làm mới BM25."""
+        stats = self.vector_store.remove_documents(document_ids)
+        self._refresh_bm25_from_store()
+        return stats
+
+    def rebuild_all(self, db: Session) -> Dict[str, Any]:
+        """Tái xây dựng toàn bộ FAISS + BM25."""
+        stats = self.vector_store.rebuild_from_db(db)
+        self._refresh_bm25_from_store()
+        return stats
 
     def _search_bm25(
         self,

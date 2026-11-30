@@ -93,6 +93,18 @@ class SemanticRetrievalPipeline:
             if reranker is not None:
                 reranker.ensure_loaded()
 
+    def sync_documents(self, db: Session, document_ids: List[int]) -> Dict[str, Any]:
+        """Cập nhật tăng dần FAISS + BM25 chỉ cho các văn bản mới/vừa sửa."""
+        return self.hybrid.sync_documents(db, document_ids)
+
+    def remove_documents(self, document_ids: List[int]) -> Dict[str, Any]:
+        """Xóa các văn bản đã bị xóa khỏi FAISS + BM25."""
+        return self.hybrid.remove_documents(document_ids)
+
+    def rebuild_all(self, db: Session) -> Dict[str, Any]:
+        """Rebuild toàn bộ FAISS + BM25."""
+        return self.hybrid.rebuild_all(db)
+
     def retrieve(
         self,
         db: Session,

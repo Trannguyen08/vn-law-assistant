@@ -302,3 +302,77 @@ def test_e2e_colloquial_everyday_questions_synonym_and_understanding(colloquial_
     low = expanded.lower()
     for term in expected_legal_terms:
         assert term.lower() in low, f"Thiếu thuật ngữ '{term}' khi mở rộng câu '{colloquial_q}' -> '{expanded}'"
+
+
+def test_faiss_incremental_upsert_and_remove(mem_db, tmp_path, monkeypatch):
+    """Kiểm tra cập nhật tăng dần FAISS (chỉ encode văn bản mới, giữ nguyên văn bản cũ) và xóa văn bản."""
+    import numpy as np
+    from app.retrieval.vector_store import FaissVectorStore
+
+    cfg = RetrievalConfig(
+        embedding={"model_name": "mock-e5-small", "device": "cpu", "normalize": True},
+        vector_store={"backend": "faiss", "index_filename": "test.index", "meta_filename": "test_meta.json"},
+    )
+    monkeypatch.setattr(RetrievalConfig, "faiss_index_path", property(lambda self: tmp_path / "test.index"))
+    monkeypatch.setattr(RetrievalConfig, "faiss_meta_path", property(lambda self: tmp_path / "test_meta.json"))
+
+    encoded_calls: List[int] = []
+
+    def fake_encode(self, texts, *, show_progress=False):
+        encoded_calls.append(len(texts))
+        rng = np.random.default_rng(42 + len(encoded_calls))
+        vecs = rng.normal(size=(len(texts), 16)).astype("float32")
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        return vecs / np.maximum(norms, 1e-8)
+
+    monkeypatch.setattr(FaissVectorStore, "encode_passages", fake_encode)
+
+    # 1. Tạo văn bản 1 và build full lần đầu
+    doc1 = _seed_sample_labor_doc(mem_db)
+    build_structured_chunks_for_document(mem_db, doc1, config=cfg)
+
+    store = FaissVectorStore(cfg)
+    s1 = store.rebuild_from_db(mem_db)
+    assert s1["total_vectors"] >= 1
+    initial_count = s1["total_vectors"]
+
+    # 2. Thêm văn bản 2 mới -> upsert_documents CHỈ encode chunks của doc2
+    doc2 = Document(
+        so_hieu="36/2024/QH15",
+        ten="Luật Trật tự, an toàn giao thông đường bộ 2024",
+        loai_van_ban="Luật",
+        linh_vuc="Giao thông",
+        tinh_trang_hieu_luc="Còn hiệu lực",
+        nam=2024,
+        nguon="vbpl",
+        url="https://vbpl.vn/demo/gt2024",
+    )
+    mem_db.add(doc2)
+    mem_db.flush()
+    mem_db.add(
+        LegalNode(
+            document_id=doc2.id,
+            level="dieu",
+            so_thu_tu="9",
+            article_number=9,
+            tieu_de="Các hành vi bị nghiêm cấm",
+            noi_dung="Điều khiển phương tiện tham gia giao thông đường bộ mà trong máu hoặc hơi thở có nồng độ cồn.",
+            thu_tu=1,
+        )
+    )
+    mem_db.commit()
+    c2 = build_structured_chunks_for_document(mem_db, doc2, config=cfg)
+    assert c2 == 1
+
+    s2 = store.upsert_documents(mem_db, [doc2.id])
+    assert s2["mode"] == "incremental"
+    assert s2["encoded_chunks"] == 1  # Chỉ encode đúng 1 chunk mới, KHÔNG encode lại doc1
+    assert s2["total_vectors"] == initial_count + 1
+    assert encoded_calls[-1] == 1
+
+    # 3. Xóa văn bản 2 khỏi FAISS -> không gọi encode thêm lần nào
+    calls_before_rm = len(encoded_calls)
+    s3 = store.remove_documents([doc2.id])
+    assert s3["removed_chunks"] == 1
+    assert s3["total_vectors"] == initial_count
+    assert len(encoded_calls) == calls_before_rm

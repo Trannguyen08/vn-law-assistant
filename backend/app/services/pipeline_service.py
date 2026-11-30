@@ -14,10 +14,10 @@ from app.core.config import settings
 from app.crawlers.registry import get_source
 from app.models.db_models import CatalogItem, Document, Label, LegalNode
 from app.pipeline.clean import clean_legal_text
-from app.pipeline.index import build_chunks_for_document
 from app.pipeline.label import label_articles_with_llm, label_document_rule_based
 from app.pipeline.parse import filter_nodes_by_scope, parse_legal_structure
 from app.pipeline.quality import evaluate_document_quality
+from app.retrieval.chunker import build_structured_chunks_for_document
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +205,7 @@ def save_processed_document(
     db.refresh(doc)
 
     if do_index:
-        build_chunks_for_document(db, doc)
+        build_structured_chunks_for_document(db, doc)
 
     return doc
 

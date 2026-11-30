@@ -13,11 +13,13 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.exporters.exporter import run_export
 from app.models.db_models import CatalogItem, CrawlJob, Document, ExportHistory
 from app.models.schemas import CrawlJobCreate
 from app.pipeline.index import search_index
+from app.retrieval.chunker import rechunk_all_documents
 from app.services.pipeline_service import (
     crawl_and_process_catalog_item,
     ingest_demo_documents,
@@ -215,6 +217,41 @@ class JobManager:
             time.sleep(0.5)
         return bool(cancel_ev and cancel_ev.is_set())
 
+    def _sync_semantic_index(
+        self,
+        db: Session,
+        job: CrawlJob,
+        doc_ids: List[int],
+        *,
+        full_rebuild: bool = False,
+    ) -> None:
+        """Tự động đồng bộ FAISS vector index tăng dần (chỉ encode văn bản mới) sau khi crawl/reindex."""
+        if settings.app_env == "test":
+            return
+        try:
+            from app.retrieval.pipeline import get_semantic_pipeline
+
+            pipeline = get_semantic_pipeline()
+            if full_rebuild:
+                vec_stats = pipeline.rebuild_all(db)
+                self._append_log(
+                    db,
+                    job,
+                    f"Đã tái xây dựng FAISS index ({vec_stats.get('total_vectors', 0)} vectors).",
+                )
+            elif doc_ids:
+                vec_stats = pipeline.sync_documents(db, doc_ids)
+                self._append_log(
+                    db,
+                    job,
+                    f"Đã đồng bộ tăng dần FAISS index (mode={vec_stats.get('mode')}, "
+                    f"encoded={vec_stats.get('encoded_chunks', 0)} chunks mới, "
+                    f"tổng={vec_stats.get('total_vectors', 0)} vectors).",
+                )
+        except Exception as exc:
+            logger.warning("Không thể đồng bộ FAISS index tự động: %s", exc)
+            self._append_log(db, job, f"Cảnh báo: chưa đồng bộ được FAISS index tự động ({exc}).")
+
     def _run_job(self, job_id: int) -> None:
         db = SessionLocal()
         try:
@@ -238,14 +275,21 @@ class JobManager:
                 self._append_log(db, job, f"Đã nạp {len(docs)} văn bản mẫu offline vào cơ sở dữ liệu.")
                 idx_info = search_index.rebuild(db)
                 self._append_log(db, job, f"Đã xây dựng chỉ mục RAG với {idx_info['total_chunks']} chunks.")
+                self._sync_semantic_index(db, job, [d.id for d in docs], full_rebuild=False)
 
             elif loai == "reindex":
-                docs = db.query(Document).all()
-                job.tong_so = len(docs)
+                chunk_stats = rechunk_all_documents(db)
+                job.tong_so = chunk_stats["total_documents"]
                 idx_info = search_index.rebuild(db)
-                job.so_van_ban_ok = len(docs)
+                self._sync_semantic_index(db, job, [], full_rebuild=True)
+                job.so_van_ban_ok = chunk_stats["total_documents"]
                 job.tien_do = 100.0
-                self._append_log(db, job, f"Tái lập chỉ mục thành công: {idx_info['total_chunks']} chunks.")
+                self._append_log(
+                    db,
+                    job,
+                    f"Tái lập chỉ mục thành công: {chunk_stats['total_documents']} văn bản, "
+                    f"{idx_info['total_chunks']} chunks.",
+                )
 
             else:
                 items = self._select_catalog_items(db, params)
@@ -327,6 +371,9 @@ class JobManager:
                     if processed_docs and params.get("do_index", True):
                         idx_info = search_index.rebuild(db)
                         self._append_log(db, job, f"Đã cập nhật chỉ mục RAG ({idx_info['total_chunks']} chunks).")
+                        self._sync_semantic_index(
+                            db, job, [d.id for d in processed_docs], full_rebuild=False
+                        )
 
             # Tự động xuất file nếu người dùng chọn định dạng đầu ra trong Job
             export_formats = params.get("export_formats") or []

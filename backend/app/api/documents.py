@@ -61,6 +61,14 @@ def delete_document(doc_id: int, db: Session = Depends(get_db)):
     db.delete(doc)
     db.commit()
     search_index.rebuild(db)
+    try:
+        from app.core.config import settings
+        from app.retrieval.pipeline import get_semantic_pipeline
+
+        if settings.app_env != "test":
+            get_semantic_pipeline().remove_documents([doc_id])
+    except Exception:
+        pass
     return {"deleted": True, "id": doc_id}
 
 
