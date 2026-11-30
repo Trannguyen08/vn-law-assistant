@@ -1,0 +1,88 @@
+# Cấu hình tập trung cho tầng truy hồi ngữ nghĩa (Semantic Retrieval) — LegalVN
+# Mọi tham số đều đặt tại đây, không hard-code trong source code.
+
+# Chế độ truy hồi mặc định: "semantic" (mới) | "legacy" (BM25 cũ để so sánh / rollback)
+mode: semantic
+
+chunking:
+  # Ngưỡng ký tự để quyết định tách Điều -> Khoản -> Điểm (không cắt cứng theo ký tự)
+  max_article_chars: 1800
+  max_clause_chars: 1400
+  # Khi Điều bị tách thành Khoản, vẫn lưu 1 chunk Điều cha (hoặc liên kết parent_node_id/parent_chunk_id)
+  keep_parent_article_chunk: true
+
+embedding:
+  # Model embedding tiếng Việt:
+  # - "intfloat/multilingual-e5-base" (tối ưu cho RTX 3050 4GB VRAM / CPU, chất lượng tiếng Việt tốt)
+  # - "intfloat/multilingual-e5-small" (nhẹ, nhanh hơn)
+  # - "BAAI/bge-m3" (nặng hơn ~2.2GB)
+  model_name: intfloat/multilingual-e5-base
+  device: auto  # auto | cuda | cpu
+  batch_size: 32
+  max_passage_chars: 1400
+  # Tiền tố bắt buộc cho dòng model e5; tự động bỏ qua nếu không phải model e5
+  query_prefix: "query: "
+  passage_prefix: "passage: "
+  normalize: true
+
+vector_store:
+  backend: faiss
+  index_filename: faiss_chunks.index
+  meta_filename: faiss_chunks_meta.json
+
+hybrid:
+  enable_vector: true
+  enable_bm25: true
+  # Reciprocal Rank Fusion (RRF): score = w / (rrf_k + rank)
+  rrf_k: 60
+  vector_weight: 1.0
+  bm25_weight: 1.0
+  # Số lượng ứng viên lấy từ mỗi kênh trước khi gộp RRF
+  vector_top_k: 50
+  bm25_top_k: 50
+  # Số lượng ứng viên giữ lại sau RRF để đưa vào Reranker
+  fused_top_k: 35
+
+reranker:
+  enabled: true
+  # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt rất tốt
+  model_name: BAAI/bge-reranker-v2-m3
+  device: auto  # auto | cuda | cpu
+  batch_size: 16
+  max_doc_chars: 1200
+  input_top_k: 35
+  output_top_k: 6
+
+query_understanding:
+  enabled: true
+  # Bật/tắt độc lập từng bước
+  enable_history_rewrite: true
+  enable_legal_rewrite: true
+  enable_multi_query: true
+  multi_query_count: 3
+  enable_domain_classification: true
+  # Chỉ filter theo lĩnh vực nếu confidence >= ngưỡng này; ngược lại tìm toàn bộ
+  domain_confidence_threshold: 0.78
+  enable_decompose_complex: true
+  enable_synonym_expansion: true
+  synonyms_file: config/legal_synonyms.yaml
+  # Timeout gọi LLM (giây); quá hạn tự fallback về câu hỏi gốc + từ điển đồng nghĩa
+  llm_timeout_seconds: 15.0
+
+legal_rules:
+  # Mặc định ưu tiên văn bản còn hiệu lực; nếu có kết quả từ văn bản hết hiệu lực sẽ cảnh báo
+  prefer_effective_documents: true
+  effective_boost: 1.15
+  expired_penalty: 0.85
+  # Khi một Khoản/Điểm được chọn, tự động kèm nội dung Điều cha cho LLM đọc
+  expand_parent_article: true
+  max_parent_chars: 2500
+
+llm:
+  # Provider ưu tiên: gemini | claude | extractive
+  provider: gemini
+  gemini_model: gemini-3.1-flash-lite
+  claude_model: claude-3-5-sonnet-20241022
+  temperature: 0.1
+  max_tokens: 1500
+  timeout_seconds: 30.0
