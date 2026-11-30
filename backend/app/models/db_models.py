@@ -1,0 +1,213 @@
+"""SQLAlchemy ORM models cho hệ thống LegalVN."""
+
+from datetime import datetime, timezone
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    JSON,
+    String,
+    Text,
+)
+from sqlalchemy.orm import relationship
+
+from app.core.database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class CatalogItem(Base):
+    """Danh mục luật từ seed hoặc người dùng thêm mới để crawl."""
+
+    __tablename__ = "catalog_items"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ten = Column(String(500), nullable=False, index=True)
+    so_hieu = Column(String(100), nullable=True, index=True)
+    nam = Column(Integer, nullable=True, index=True)
+    loai_van_ban = Column(String(100), default="Luật", index=True)
+    linh_vuc = Column(String(150), nullable=True, index=True)
+    tu_khoa = Column(String(500), nullable=True)
+    nguon = Column(String(100), default="vbpl", index=True)
+    url = Column(String(1000), nullable=True)
+    trang_thai = Column(
+        String(50), default="chua_crawl", index=True
+    )  # chua_crawl | da_crawl | loi | not_found
+    error_message = Column(Text, nullable=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+    document = relationship("Document", foreign_keys=[document_id])
+
+
+class Document(Base):
+    """Văn bản pháp luật đã crawl và xử lý."""
+
+    __tablename__ = "documents"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    so_hieu = Column(String(120), nullable=True, index=True)
+    ten = Column(String(500), nullable=False, index=True)
+    loai_van_ban = Column(String(100), default="Luật", index=True)
+    co_quan_ban_hanh = Column(String(255), nullable=True)
+    ngay_ban_hanh = Column(String(50), nullable=True)
+    ngay_hieu_luc = Column(String(50), nullable=True)
+    nam = Column(Integer, nullable=True, index=True)
+    tinh_trang_hieu_luc = Column(String(100), default="Còn hiệu lực", index=True)
+    linh_vuc = Column(String(150), nullable=True, index=True)
+    nguon = Column(String(100), nullable=False, index=True)
+    url = Column(String(1000), nullable=False, unique=True)
+    content_hash = Column(String(64), nullable=True, index=True)
+    raw_path = Column(String(500), nullable=True)
+    processed_path = Column(String(500), nullable=True)
+    raw_text = Column(Text, nullable=True)
+    clean_text = Column(Text, nullable=True)
+    quality_score = Column(Float, default=0.0)
+    quality_report = Column(JSON, nullable=True)
+    total_articles = Column(Integer, default=0)
+    scope_info = Column(String(255), default="Toàn bộ văn bản")
+    crawled_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+    nodes = relationship(
+        "LegalNode",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="LegalNode.thu_tu",
+    )
+    chunks = relationship(
+        "Chunk",
+        back_populates="document",
+        cascade="all, delete-orphan",
+    )
+    labels = relationship(
+        "Label",
+        back_populates="document",
+        cascade="all, delete-orphan",
+    )
+
+
+class LegalNode(Base):
+    """Cây cấu trúc văn bản: Phần -> Chương -> Mục -> Điều -> Khoản -> Điểm."""
+
+    __tablename__ = "legal_nodes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    document_id = Column(
+        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    parent_id = Column(
+        Integer, ForeignKey("legal_nodes.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    level = Column(
+        String(30), nullable=False, index=True
+    )  # phan | chuong | muc | dieu | khoan | diem
+    so_thu_tu = Column(String(50), nullable=True)
+    article_number = Column(Integer, nullable=True, index=True)
+    tieu_de = Column(String(500), nullable=True)
+    noi_dung = Column(Text, default="")
+    thu_tu = Column(Integer, default=0, index=True)
+
+    document = relationship("Document", back_populates="nodes")
+    labels = relationship("Label", back_populates="node", cascade="all, delete-orphan")
+
+
+class Chunk(Base):
+    """Đoạn văn bản dùng cho RAG retrieval (gắn với Điều/Khoản)."""
+
+    __tablename__ = "chunks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    document_id = Column(
+        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    node_id = Column(
+        Integer, ForeignKey("legal_nodes.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    citation = Column(String(500), nullable=False)
+    content = Column(Text, nullable=False)
+    meta = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    document = relationship("Document", back_populates="chunks")
+
+
+class Label(Base):
+    """Nhãn gán ở cấp văn bản hoặc cấp Điều (rule/llm/manual)."""
+
+    __tablename__ = "labels"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    document_id = Column(
+        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    node_id = Column(
+        Integer, ForeignKey("legal_nodes.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    category = Column(
+        String(80), nullable=False, index=True
+    )  # linh_vuc | loai_van_ban | tinh_trang | loai_dieu_khoan | tu_khoa | thuc_the
+    value = Column(String(255), nullable=False, index=True)
+    source = Column(String(30), default="rule", index=True)  # rule | llm | manual
+    confidence = Column(Float, default=1.0)
+    created_at = Column(DateTime, default=utcnow)
+
+    document = relationship("Document", back_populates="labels")
+    node = relationship("LegalNode", back_populates="labels")
+
+
+class CrawlJob(Base):
+    """Job thu thập/xử lý dữ liệu nền."""
+
+    __tablename__ = "crawl_jobs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ten_job = Column(String(255), nullable=True)
+    loai_job = Column(String(80), default="crawl", index=True)  # crawl | resolve | reindex | demo_seed
+    tham_so = Column(JSON, nullable=True)
+    trang_thai = Column(
+        String(40), default="pending", index=True
+    )  # pending | running | paused | done | failed | cancelled
+    tien_do = Column(Float, default=0.0)
+    tong_so = Column(Integer, default=0)
+    so_van_ban_ok = Column(Integer, default=0)
+    so_van_ban_loi = Column(Integer, default=0)
+    failed_items = Column(JSON, default=list)
+    export_files = Column(JSON, default=list)
+    log = Column(Text, default="")
+    cron_expression = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class ExportHistory(Base):
+    """Lịch sử các file dữ liệu đã xuất."""
+
+    __tablename__ = "export_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    filename = Column(String(300), nullable=False)
+    file_path = Column(String(600), nullable=False)
+    format = Column(String(20), nullable=False, index=True)  # json | csv | xlsx | docx | pdf | jsonl
+    document_ids = Column(JSON, default=list)
+    file_size = Column(Integer, default=0)
+    scope_desc = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+
+class AppSetting(Base):
+    """Cài đặt lưu động trong DB (ghi đè cấu hình mặc định trong phiên chạy)."""
+
+    __tablename__ = "app_settings"
+
+    key = Column(String(100), primary_key=True)
+    value = Column(Text, nullable=True)
+    is_secret = Column(Boolean, default=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)

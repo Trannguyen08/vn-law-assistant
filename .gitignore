@@ -221,3 +221,31 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local Data & Runtime Artifacts
+data/app.db
+data/app.db-shm
+data/app.db-wal
+data/coverage_audit_report.json
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/exports/*
+!data/exports/.gitkeep
+data/index/*
+!data/index/.gitkeep
+
+# Draft folder (never commit)
+doan_demo/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
