@@ -1,0 +1,1515 @@
+{
+  "mode": "rerank",
+  "dataset": "eval\\dataset_draft.jsonl",
+  "num_questions": 60,
+  "recall_at_5": 0.9,
+  "recall_at_10": 0.9,
+  "mrr": 0.8542,
+  "avg_latency_ms": 8059.99,
+  "avg_stage_timings_ms": {
+    "rewrite_ms": 0.0,
+    "search_ms": 313.91,
+    "rerank_ms": 7746.01,
+    "postprocess_ms": 0.0,
+    "total_retrieval_ms": 8059.93
+  },
+  "by_domain": {
+    "An ninh mạng & Công nghệ": {
+      "count": 3,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "mrr": 0.8333
+    },
+    "Doanh nghiệp & Đầu tư": {
+      "count": 4,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "mrr": 1.0
+    },
+    "Dân sự": {
+      "count": 7,
+      "recall_at_5": 0.7143,
+      "recall_at_10": 0.7143,
+      "mrr": 0.7143
+    },
+    "Giao thông": {
+      "count": 4,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "mrr": 1.0
+    },
+    "Hiến pháp & Tổ chức nhà nước": {
+      "count": 18,
+      "recall_at_5": 0.8889,
+      "recall_at_10": 0.8889,
+      "mrr": 0.8333
+    },
+    "Hành chính & Tố tụng": {
+      "count": 4,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "mrr": 1.0
+    },
+    "Hôn nhân & Gia đình": {
+      "count": 4,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "mrr": 1.0
+    },
+    "Lao động": {
+      "count": 4,
+      "recall_at_5": 0.75,
+      "recall_at_10": 0.75,
+      "mrr": 0.75
+    },
+    "Đất đai & Bất động sản": {
+      "count": 12,
+      "recall_at_5": 0.9167,
+      "recall_at_10": 0.9167,
+      "mrr": 0.8125
+    }
+  },
+  "failed_count": 6,
+  "details": [
+    {
+      "id": "eval_001",
+      "question": "Luật này quy định về những vấn đề gì liên quan đến quyền lợi và nghĩa vụ giữa người đi làm với người thuê mình?",
+      "domain": "Lao động",
+      "expected_citation": "Điều 1 — Bộ luật Lao động 2019",
+      "relevant_articles": [
+        "1:1"
+      ],
+      "first_hit_rank": null,
+      "recall_at_5": 0.0,
+      "recall_at_10": 0.0,
+      "rr": 0.0,
+      "latency_ms": 17550.31,
+      "top3_citations": [
+        "Điều 47, Khoản 1 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 37, Khoản 2, Điểm b — Luật Đất đai số 31/2024/QH15",
+        "Điều 47 — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        -1.1414,
+        -1.1876,
+        -1.234
+      ]
+    },
+    {
+      "id": "eval_002",
+      "question": "Những quy định về cách ứng xử, quyền và tài sản của cá nhân hay công ty khi làm việc với nhau được thể hiện ở đâu?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 1 — Bộ luật Dân sự 2015",
+      "relevant_articles": [
+        "2:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9351.76,
+      "top3_citations": [
+        "Điều 1 — Bộ luật Dân sự 2015",
+        "Điều 30 — Hiến pháp năm 2013",
+        "Điều 111 — Luật Doanh nghiệp 2020"
+      ],
+      "top3_scores": [
+        -1.0245,
+        -4.6675,
+        -4.785
+      ]
+    },
+    {
+      "id": "eval_003",
+      "question": "Luật này quản lý những nội dung gì về việc thành lập và hoạt động của các công ty, doanh nghiệp?",
+      "domain": "Doanh nghiệp & Đầu tư",
+      "expected_citation": "Điều 1 — Luật Doanh nghiệp 2020",
+      "relevant_articles": [
+        "3:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10833.42,
+      "top3_citations": [
+        "Điều 1 — Luật Doanh nghiệp 2020",
+        "Điều 17 — Luật Doanh nghiệp 2020",
+        "Điều 83, Khoản 13 — Luật Kinh doanh bất động sản số 29/2023/QH15"
+      ],
+      "top3_scores": [
+        7.4306,
+        3.3925,
+        -0.4372
+      ]
+    },
+    {
+      "id": "eval_004",
+      "question": "Pháp luật cấm những hành vi nào liên quan đến chuyện cưới xin, ly hôn hay việc ngoại tình khi đang có vợ hoặc chồng?",
+      "domain": "Hôn nhân & Gia đình",
+      "expected_citation": "Điều 5 — Luật Hôn nhân và Gia đình 2014",
+      "relevant_articles": [
+        "4:5"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10558.28,
+      "top3_citations": [
+        "Điều 5 — Luật Hôn nhân và Gia đình 2014",
+        "Điều 51 — Luật Hôn nhân và Gia đình 2014",
+        "Điều 8 — Luật Hôn nhân và Gia đình 2014"
+      ],
+      "top3_scores": [
+        1.7708,
+        -1.1975,
+        -2.1464
+      ]
+    },
+    {
+      "id": "eval_005",
+      "question": "Luật này quy định cụ thể về những vấn đề gì liên quan đến giao thông và việc xử lý tai nạn trên đường?",
+      "domain": "Giao thông",
+      "expected_citation": "Điều 1 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+      "relevant_articles": [
+        "5:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10126.84,
+      "top3_citations": [
+        "Điều 1 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+        "Điều 9 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+        "Điều 58 — Luật Trật tự, an toàn giao thông đường bộ 2024"
+      ],
+      "top3_scores": [
+        3.3309,
+        -1.7044,
+        -3.7178
+      ]
+    },
+    {
+      "id": "eval_006",
+      "question": "Những quy định về việc bảo vệ an ninh và trật tự trên mạng internet được nêu ở đâu?",
+      "domain": "An ninh mạng & Công nghệ",
+      "expected_citation": "Điều 1 — Luật An ninh mạng 2018",
+      "relevant_articles": [
+        "6:1"
+      ],
+      "first_hit_rank": 2,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 0.5,
+      "latency_ms": 6807.63,
+      "top3_citations": [
+        "Điều 26 — Luật An ninh mạng 2018",
+        "Điều 1 — Luật An ninh mạng 2018",
+        "Điều 8 — Luật An ninh mạng 2018"
+      ],
+      "top3_scores": [
+        2.0731,
+        1.2921,
+        -1.8723
+      ]
+    },
+    {
+      "id": "eval_007",
+      "question": "Luật này quy định về những quyền hạn và nghĩa vụ gì đối với đất đai tại Việt Nam?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 1 — Luật Đất đai 2024",
+      "relevant_articles": [
+        "7:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7987.45,
+      "top3_citations": [
+        "Điều 1 — Luật Đất đai 2024",
+        "Điều 1 — Luật Đất đai số 31/2024/QH15",
+        "Điều 41 — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        9.5092,
+        9.3485,
+        6.1054
+      ]
+    },
+    {
+      "id": "eval_008",
+      "question": "Luật này điều chỉnh những nội dung gì liên quan đến hoạt động du lịch và quyền lợi của người đi du lịch?",
+      "domain": "Hành chính & Tố tụng",
+      "expected_citation": "Điều 1 — Luật Du lịch số 09/2017/QH14",
+      "relevant_articles": [
+        "8:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7174.76,
+      "top3_citations": [
+        "Điều 1 — Luật Du lịch số 09/2017/QH14",
+        "Điều 9 — Luật Du lịch số 09/2017/QH14",
+        "Điều 11 — Luật Du lịch số 09/2017/QH14"
+      ],
+      "top3_scores": [
+        8.8804,
+        4.3575,
+        3.6387
+      ]
+    },
+    {
+      "id": "eval_009",
+      "question": "Công đoàn Việt Nam có vai trò và trách nhiệm như thế nào trong việc bảo vệ quyền lợi cho người lao động?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 10 — Hiến pháp năm 2013",
+      "relevant_articles": [
+        "9:10"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 8505.4,
+      "top3_citations": [
+        "Điều 10 — Hiến pháp năm 2013",
+        "Điều 19 — Luật Đất đai số 31/2024/QH15",
+        "Điều 12 — Hiến pháp năm 2013"
+      ],
+      "top3_scores": [
+        6.2174,
+        -1.3746,
+        -3.4589
+      ]
+    },
+    {
+      "id": "eval_010",
+      "question": "Luật này quy định về những loại quyền sở hữu nào đối với các tác phẩm sáng tạo và phát minh, sáng chế?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 1 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+      "relevant_articles": [
+        "10:1"
+      ],
+      "first_hit_rank": null,
+      "recall_at_5": 0.0,
+      "recall_at_10": 0.0,
+      "rr": 0.0,
+      "latency_ms": 9751.81,
+      "top3_citations": [
+        "Điều 6 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 3 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 38 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        2.3295,
+        2.079,
+        1.9928
+      ]
+    },
+    {
+      "id": "eval_011",
+      "question": "Chính phủ mình có vai trò gì trong bộ máy nhà nước và chịu trách nhiệm trước ai vậy bạn?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 1 — Luật Tổ chức chính phủ số 63/2025/QH15",
+      "relevant_articles": [
+        "12:1"
+      ],
+      "first_hit_rank": 2,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 0.5,
+      "latency_ms": 3825.48,
+      "top3_citations": [
+        "Điều 11 — Luật Tổ chức chính phủ số 63/2025/QH15",
+        "Điều 1 — Luật Tổ chức chính phủ số 63/2025/QH15",
+        "Điều 14 — Luật Tổ chức chính phủ số 63/2025/QH15"
+      ],
+      "top3_scores": [
+        2.2998,
+        0.9216,
+        -0.8346
+      ]
+    },
+    {
+      "id": "eval_012",
+      "question": "Trước khi muốn kiện ra tòa về tranh chấp đất đai hay ly hôn, mình có bắt buộc phải làm thủ tục hòa giải trước không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 1 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+      "relevant_articles": [
+        "13:1"
+      ],
+      "first_hit_rank": null,
+      "recall_at_5": 0.0,
+      "recall_at_10": 0.0,
+      "rr": 0.0,
+      "latency_ms": 3145.44,
+      "top3_citations": [
+        "Điều 235 — Luật Đất đai số 31/2024/QH15",
+        "Điều 235, Khoản 2, Điểm b — Luật Đất đai số 31/2024/QH15",
+        "Điều 235, Khoản 2, Điểm d — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        0.2695,
+        0.2103,
+        -0.2524
+      ]
+    },
+    {
+      "id": "eval_013",
+      "question": "Đi bầu cử đại biểu Quốc hội với Hội đồng nhân dân thì mình có được tự mình đi bỏ phiếu và giữ kín lá phiếu không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 1 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+      "relevant_articles": [
+        "14:1"
+      ],
+      "first_hit_rank": 2,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 0.5,
+      "latency_ms": 2616.85,
+      "top3_citations": [
+        "Điều 69 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 1 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 81 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13"
+      ],
+      "top3_scores": [
+        4.4177,
+        2.7944,
+        1.0777
+      ]
+    },
+    {
+      "id": "eval_014",
+      "question": "Quốc hội có vai trò như thế nào đối với đất nước mình và có quyền hạn gì cao nhất không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 1 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+      "relevant_articles": [
+        "15:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2493.57,
+      "top3_citations": [
+        "Điều 1 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+        "Điều 7 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+        "Điều 6 — Luật Tổ chức Quốc hội số 57/2014/QH13"
+      ],
+      "top3_scores": [
+        1.3472,
+        -0.6042,
+        -1.381
+      ]
+    },
+    {
+      "id": "eval_015",
+      "question": "Viện kiểm sát nhân dân có chức năng và nhiệm vụ chính là làm những việc gì vậy?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 1 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+      "relevant_articles": [
+        "16:1"
+      ],
+      "first_hit_rank": null,
+      "recall_at_5": 0.0,
+      "recall_at_10": 0.0,
+      "rr": 0.0,
+      "latency_ms": 2582.39,
+      "top3_citations": [
+        "Điều 2 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+        "Điều 8 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+        "Điều 27 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13"
+      ],
+      "top3_scores": [
+        6.7599,
+        4.0401,
+        3.8318
+      ]
+    },
+    {
+      "id": "eval_016",
+      "question": "Luật này quy định những gì về quyền và nghĩa vụ của người dân khi sử dụng đất đai?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 1 — Luật Đất đai số 31/2024/QH15",
+      "relevant_articles": [
+        "17:1"
+      ],
+      "first_hit_rank": 4,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 0.25,
+      "latency_ms": 2524.7,
+      "top3_citations": [
+        "Điều 25 — Luật Đất đai số 31/2024/QH15",
+        "Điều 23 — Luật Đất đai số 31/2024/QH15",
+        "Điều 1 — Luật Đất đai 2024"
+      ],
+      "top3_scores": [
+        8.7658,
+        8.5741,
+        8.3708
+      ]
+    },
+    {
+      "id": "eval_017",
+      "question": "Luật này điều chỉnh những vấn đề gì liên quan đến việc mua bán, kinh doanh bất động sản?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 1, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+      "relevant_articles": [
+        "18:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2607.02,
+      "top3_citations": [
+        "Điều 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 1 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 8 — Luật Kinh doanh bất động sản số 29/2023/QH15"
+      ],
+      "top3_scores": [
+        5.4606,
+        2.6652,
+        2.0822
+      ]
+    },
+    {
+      "id": "eval_018",
+      "question": "Quy định về việc sở hữu, xây dựng và giao dịch nhà ở tại Việt Nam được gói gọn trong văn bản nào?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 1 — Luật Nhà ở số 27/2023/QH15",
+      "relevant_articles": [
+        "19:1"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2731.62,
+      "top3_citations": [
+        "Điều 1 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 16 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 18 — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        3.971,
+        0.1175,
+        -0.0886
+      ]
+    },
+    {
+      "id": "eval_019",
+      "question": "Công ty có được phép quấy rối tình dục hoặc phân biệt đối xử với nhân viên tại nơi làm việc không?",
+      "domain": "Lao động",
+      "expected_citation": "Điều 8 — Bộ luật Lao động 2019",
+      "relevant_articles": [
+        "1:8"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2459.32,
+      "top3_citations": [
+        "Điều 8 — Bộ luật Lao động 2019",
+        "Điều 26 — Hiến pháp năm 2013",
+        "Điều 16 — Hiến pháp năm 2013"
+      ],
+      "top3_scores": [
+        1.3074,
+        -5.6879,
+        -6.2461
+      ]
+    },
+    {
+      "id": "eval_020",
+      "question": "Đến bao nhiêu tuổi thì mình được coi là người lớn và có đầy đủ quyền tự chịu trách nhiệm về hành vi của mình?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 20 — Bộ luật Dân sự 2015",
+      "relevant_articles": [
+        "2:20"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2147.31,
+      "top3_citations": [
+        "Điều 20 — Bộ luật Dân sự 2015",
+        "Điều 29 — Hiến pháp năm 2013",
+        "Điều 27 — Hiến pháp năm 2013"
+      ],
+      "top3_scores": [
+        -1.6578,
+        -3.6377,
+        -3.6956
+      ]
+    },
+    {
+      "id": "eval_021",
+      "question": "Tôi là công chức nhà nước thì có được tự mở công ty kinh doanh riêng không?",
+      "domain": "Doanh nghiệp & Đầu tư",
+      "expected_citation": "Điều 17 — Luật Doanh nghiệp 2020",
+      "relevant_articles": [
+        "3:17"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2244.66,
+      "top3_citations": [
+        "Điều 17 — Luật Doanh nghiệp 2020",
+        "Điều 15 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 32 — Luật Kinh doanh bất động sản số 29/2023/QH15"
+      ],
+      "top3_scores": [
+        -1.8635,
+        -4.6293,
+        -4.6332
+      ]
+    },
+    {
+      "id": "eval_022",
+      "question": "Nam nữ muốn đăng ký kết hôn thì phải đáp ứng những điều kiện gì về độ tuổi và các quy định khác?",
+      "domain": "Hôn nhân & Gia đình",
+      "expected_citation": "Điều 8 — Luật Hôn nhân và Gia đình 2014",
+      "relevant_articles": [
+        "4:8"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2732.69,
+      "top3_citations": [
+        "Điều 8 — Luật Hôn nhân và Gia đình 2014",
+        "Điều 51 — Luật Hôn nhân và Gia đình 2014",
+        "Điều 20 — Bộ luật Dân sự 2015"
+      ],
+      "top3_scores": [
+        3.0074,
+        -2.8102,
+        -4.2314
+      ]
+    },
+    {
+      "id": "eval_023",
+      "question": "Người lái xe mà uống rượu bia hoặc dùng chất kích thích thì sẽ bị xử lý như thế nào?",
+      "domain": "Giao thông",
+      "expected_citation": "Điều 9 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+      "relevant_articles": [
+        "5:9"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 3080.54,
+      "top3_citations": [
+        "Điều 9 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+        "Điều 217 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 215 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        -4.5774,
+        -5.9936,
+        -6.001
+      ]
+    },
+    {
+      "id": "eval_024",
+      "question": "Những hành vi nào trên mạng xã hội bị coi là vi phạm pháp luật và bị nghiêm cấm?",
+      "domain": "An ninh mạng & Công nghệ",
+      "expected_citation": "Điều 8 — Luật An ninh mạng 2018",
+      "relevant_articles": [
+        "6:8"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 3106.94,
+      "top3_citations": [
+        "Điều 8 — Luật An ninh mạng 2018",
+        "Điều 9 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+        "Điều 8 — Bộ luật Lao động 2019"
+      ],
+      "top3_scores": [
+        2.8965,
+        -0.2223,
+        -0.9751
+      ]
+    },
+    {
+      "id": "eval_025",
+      "question": "Đất đai ở nước mình thực ra là thuộc quyền sở hữu của ai vậy?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 12 — Luật Đất đai 2024",
+      "relevant_articles": [
+        "7:12"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 3304.91,
+      "top3_citations": [
+        "Điều 12 — Luật Đất đai 2024",
+        "Điều 12 — Luật Đất đai số 31/2024/QH15",
+        "Điều 14 — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        2.8826,
+        1.9755,
+        0.4042
+      ]
+    },
+    {
+      "id": "eval_026",
+      "question": "Khi đi du lịch mà gặp vấn đề bức xúc, tôi có thể khiếu nại với ai để được giải quyết?",
+      "domain": "Hành chính & Tố tụng",
+      "expected_citation": "Điều 14 — Luật Du lịch số 09/2017/QH14",
+      "relevant_articles": [
+        "8:14"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10579.01,
+      "top3_citations": [
+        "Điều 14 — Luật Du lịch số 09/2017/QH14",
+        "Điều 61, Khoản 1 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 237 — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        -4.2901,
+        -4.8517,
+        -5.1323
+      ]
+    },
+    {
+      "id": "eval_027",
+      "question": "Quốc kỳ, Quốc huy, Quốc ca và ngày Quốc khánh của nước mình được quy định như thế nào?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 13 — Hiến pháp năm 2013",
+      "relevant_articles": [
+        "9:13"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7635.11,
+      "top3_citations": [
+        "Điều 13 — Hiến pháp năm 2013",
+        "Điều 2 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+        "Điều 11 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13"
+      ],
+      "top3_scores": [
+        -1.7163,
+        -2.4132,
+        -2.6023
+      ]
+    },
+    {
+      "id": "eval_028",
+      "question": "Nếu công ty giao tôi viết một bài báo thì bản quyền bài đó thuộc về tôi hay thuộc về công ty?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 39 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+      "relevant_articles": [
+        "10:39"
+      ],
+      "first_hit_rank": null,
+      "recall_at_5": 0.0,
+      "recall_at_10": 0.0,
+      "rr": 0.0,
+      "latency_ms": 9204.79,
+      "top3_citations": [
+        "Điều 33 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 131 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 112 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        -4.953,
+        -5.0623,
+        -5.2056
+      ]
+    },
+    {
+      "id": "eval_029",
+      "question": "Việc phân chia quyền hạn giữa Chính phủ, Thủ tướng và các Bộ trưởng được dựa trên nguyên tắc nào?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 6 — Luật Tổ chức chính phủ số 63/2025/QH15",
+      "relevant_articles": [
+        "12:6"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7746.08,
+      "top3_citations": [
+        "Điều 6 — Luật Tổ chức chính phủ số 63/2025/QH15",
+        "Điều 7 — Luật Tổ chức chính phủ số 63/2025/QH15",
+        "Điều 8 — Luật Tổ chức chính phủ số 63/2025/QH15"
+      ],
+      "top3_scores": [
+        7.2978,
+        3.0027,
+        1.8883
+      ]
+    },
+    {
+      "id": "eval_030",
+      "question": "Khi ra tòa hòa giải, tôi có quyền từ chối không tham gia hoặc yêu cầu đổi người hòa giải viên không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 8, Khoản 1 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+      "relevant_articles": [
+        "13:8"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7288.07,
+      "top3_citations": [
+        "Điều 8 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+        "Điều 18 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+        "Điều 8, Khoản 1, Điểm a — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14"
+      ],
+      "top3_scores": [
+        4.7023,
+        3.9934,
+        3.1826
+      ]
+    },
+    {
+      "id": "eval_031",
+      "question": "Chủ tịch Hội đồng bầu cử quốc gia thì có những trách nhiệm và quyền hạn cụ thể nào trong công việc vậy ạ?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 17 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+      "relevant_articles": [
+        "14:17"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9378.57,
+      "top3_citations": [
+        "Điều 17 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 14 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 16 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13"
+      ],
+      "top3_scores": [
+        5.9762,
+        1.8635,
+        1.35
+      ]
+    },
+    {
+      "id": "eval_032",
+      "question": "Quốc hội mình có thẩm quyền phê chuẩn những loại thỏa thuận quốc tế nào liên quan đến chủ quyền hay chiến tranh không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 18 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+      "relevant_articles": [
+        "15:18"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10718.39,
+      "top3_citations": [
+        "Điều 18 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+        "Điều 17 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+        "Điều 78, Khoản 2 — Luật Tổ chức Quốc hội số 57/2014/QH13"
+      ],
+      "top3_scores": [
+        3.0354,
+        -1.3813,
+        -2.5561
+      ]
+    },
+    {
+      "id": "eval_033",
+      "question": "Trong lúc truy tố thì Viện kiểm sát nhân dân có quyền gì để kiểm tra các hoạt động tố tụng không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 17 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+      "relevant_articles": [
+        "16:17"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10064.79,
+      "top3_citations": [
+        "Điều 17 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+        "Điều 15 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+        "Điều 16 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13"
+      ],
+      "top3_scores": [
+        7.0126,
+        3.7496,
+        3.6211
+      ]
+    },
+    {
+      "id": "eval_034",
+      "question": "Muốn bán hoặc cho thuê đất thì nhà mình bắt buộc phải có giấy tờ gì mới làm được?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 45, Khoản 1 — Luật Đất đai số 31/2024/QH15",
+      "relevant_articles": [
+        "17:45"
+      ],
+      "first_hit_rank": null,
+      "recall_at_5": 0.0,
+      "recall_at_10": 0.0,
+      "rr": 0.0,
+      "latency_ms": 12696.54,
+      "top3_citations": [
+        "Điều 160 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 160, Khoản 2 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 148, Khoản 1, Điểm đ — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        0.2744,
+        0.2682,
+        -0.3699
+      ]
+    },
+    {
+      "id": "eval_035",
+      "question": "Những đối tượng nào thì được phép mua hoặc thuê nhà ở, công trình từ các công ty bất động sản?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 15, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+      "relevant_articles": [
+        "18:15"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 8207.48,
+      "top3_citations": [
+        "Điều 15, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 15 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 15, Khoản 2 — Luật Kinh doanh bất động sản số 29/2023/QH15"
+      ],
+      "top3_scores": [
+        8.0782,
+        7.9128,
+        7.6597
+      ]
+    },
+    {
+      "id": "eval_036",
+      "question": "Một dự án xây dựng nhà ở từ lúc bắt đầu đến khi xong xuôi thì phải trải qua những giai đoạn nào?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 34 — Luật Nhà ở số 27/2023/QH15",
+      "relevant_articles": [
+        "19:34"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7394.53,
+      "top3_citations": [
+        "Điều 34 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 198, Khoản 2, Điểm b — Luật Nhà ở số 27/2023/QH15",
+        "Điều 198, Khoản 3, Điểm a — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        1.077,
+        -2.6512,
+        -2.9066
+      ]
+    },
+    {
+      "id": "eval_037",
+      "question": "Công ty có được phép bắt nhân viên thử việc nhiều lần cho cùng một vị trí không?",
+      "domain": "Lao động",
+      "expected_citation": "Điều 25 — Bộ luật Lao động 2019",
+      "relevant_articles": [
+        "1:25"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10062.59,
+      "top3_citations": [
+        "Điều 25 — Bộ luật Lao động 2019",
+        "Điều 87, Khoản 5 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 90 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        -1.4477,
+        -4.3155,
+        -4.4822
+      ]
+    },
+    {
+      "id": "eval_038",
+      "question": "Một giao dịch hay hợp đồng muốn có hiệu lực pháp luật thì cần phải đảm bảo những điều kiện gì?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 117 — Bộ luật Dân sự 2015",
+      "relevant_articles": [
+        "2:117"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 8659.25,
+      "top3_citations": [
+        "Điều 117 — Bộ luật Dân sự 2015",
+        "Điều 160 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 160, Khoản 1 — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        2.2644,
+        0.9626,
+        0.5677
+      ]
+    },
+    {
+      "id": "eval_039",
+      "question": "Công ty trách nhiệm hữu hạn hai thành viên trở lên thì được quy định số lượng thành viên tối đa là bao nhiêu và trách nhiệm của họ thế nào?",
+      "domain": "Doanh nghiệp & Đầu tư",
+      "expected_citation": "Điều 46 — Luật Doanh nghiệp 2020",
+      "relevant_articles": [
+        "3:46"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 14149.13,
+      "top3_citations": [
+        "Điều 46 — Luật Doanh nghiệp 2020",
+        "Điều 111 — Luật Doanh nghiệp 2020",
+        "Điều 38 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13"
+      ],
+      "top3_scores": [
+        6.1865,
+        -4.4525,
+        -6.1952
+      ]
+    },
+    {
+      "id": "eval_040",
+      "question": "Những khoản thu nhập nào của vợ chồng thì được coi là tài sản chung trong thời kỳ hôn nhân?",
+      "domain": "Hôn nhân & Gia đình",
+      "expected_citation": "Điều 33 — Luật Hôn nhân và Gia đình 2014",
+      "relevant_articles": [
+        "4:33"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 11009.85,
+      "top3_citations": [
+        "Điều 33 — Luật Hôn nhân và Gia đình 2014",
+        "Điều 135, Khoản 4 — Luật Đất đai số 31/2024/QH15",
+        "Điều 11 — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        4.9935,
+        -3.8665,
+        -3.9453
+      ]
+    },
+    {
+      "id": "eval_041",
+      "question": "Bằng lái xe của tôi có 12 điểm thì bị trừ hết bao nhiêu điểm là mất bằng, và nếu cả năm tôi không vi phạm gì thì có được cấp lại số điểm đó không?",
+      "domain": "Giao thông",
+      "expected_citation": "Điều 58 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+      "relevant_articles": [
+        "5:58"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 14556.61,
+      "top3_citations": [
+        "Điều 58 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+        "Điều 95, Khoản 1 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 95 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        3.0106,
+        -5.6373,
+        -6.0182
+      ]
+    },
+    {
+      "id": "eval_042",
+      "question": "Mấy công ty nước ngoài kinh doanh mạng ở Việt Nam có bắt buộc phải để dữ liệu thông tin cá nhân của người dùng mình ở trong nước không?",
+      "domain": "An ninh mạng & Công nghệ",
+      "expected_citation": "Điều 26 — Luật An ninh mạng 2018",
+      "relevant_articles": [
+        "6:26"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 12455.29,
+      "top3_citations": [
+        "Điều 26 — Luật An ninh mạng 2018",
+        "Điều 15, Khoản 4 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 15, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15"
+      ],
+      "top3_scores": [
+        2.6246,
+        -3.4177,
+        -3.9979
+      ]
+    },
+    {
+      "id": "eval_043",
+      "question": "Tôi có những quyền lợi cơ bản gì khi sở hữu đất đai hợp pháp, ví dụ như chuyện được cấp sổ đỏ hay được bồi thường khi nhà nước thu hồi đất?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 26 — Luật Đất đai 2024",
+      "relevant_articles": [
+        "7:26"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9025.11,
+      "top3_citations": [
+        "Điều 26 — Luật Đất đai 2024",
+        "Điều 95, Khoản 2 — Luật Đất đai số 31/2024/QH15",
+        "Điều 26 — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        0.981,
+        0.6929,
+        0.671
+      ]
+    },
+    {
+      "id": "eval_044",
+      "question": "Để một địa điểm được công nhận là khu du lịch cấp tỉnh thì cần phải đáp ứng những tiêu chí gì về cảnh quan và hạ tầng?",
+      "domain": "Hành chính & Tố tụng",
+      "expected_citation": "Điều 26 — Luật Du lịch số 09/2017/QH14",
+      "relevant_articles": [
+        "8:26"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 7437.36,
+      "top3_citations": [
+        "Điều 26 — Luật Du lịch số 09/2017/QH14",
+        "Điều 23 — Luật Du lịch số 09/2017/QH14",
+        "Điều 27 — Luật Du lịch số 09/2017/QH14"
+      ],
+      "top3_scores": [
+        3.9569,
+        1.9046,
+        -1.7678
+      ]
+    },
+    {
+      "id": "eval_045",
+      "question": "Pháp luật quy định thế nào về việc mọi người đều bình đẳng, liệu có được phép phân biệt đối xử với ai trong xã hội không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 16 — Hiến pháp năm 2013",
+      "relevant_articles": [
+        "9:16"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9697.91,
+      "top3_citations": [
+        "Điều 16 — Hiến pháp năm 2013",
+        "Điều 26 — Hiến pháp năm 2013",
+        "Điều 1 — Bộ luật Dân sự 2015"
+      ],
+      "top3_scores": [
+        4.749,
+        0.8625,
+        -2.6731
+      ]
+    },
+    {
+      "id": "eval_046",
+      "question": "Những yếu tố nào sẽ được xem xét để đánh giá một cái tên hay thương hiệu nào đó là nhãn hiệu nổi tiếng?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 75 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+      "relevant_articles": [
+        "10:75"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 11242.07,
+      "top3_citations": [
+        "Điều 75 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 74, Khoản 2, Điểm i — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 74 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        3.382,
+        -2.8287,
+        -3.1138
+      ]
+    },
+    {
+      "id": "eval_047",
+      "question": "Chính phủ có trách nhiệm như thế nào trước Quốc hội và một năm phải báo cáo công việc mấy lần?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 11 — Luật Tổ chức chính phủ số 63/2025/QH15",
+      "relevant_articles": [
+        "12:11"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 8806.32,
+      "top3_citations": [
+        "Điều 11 — Luật Tổ chức chính phủ số 63/2025/QH15",
+        "Điều 14 — Luật Tổ chức chính phủ số 63/2025/QH15",
+        "Điều 31 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13"
+      ],
+      "top3_scores": [
+        4.3913,
+        -1.0149,
+        -1.9157
+      ]
+    },
+    {
+      "id": "eval_048",
+      "question": "Hòa giải viên có quyền yêu cầu các bên cung cấp chứng cứ hay đến xem trực tiếp tài sản đang tranh chấp không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 14, Khoản 1 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+      "relevant_articles": [
+        "13:14"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10533.31,
+      "top3_citations": [
+        "Điều 14 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+        "Điều 14, Khoản 1, Điểm b — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+        "Điều 14, Khoản 1, Điểm c — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14"
+      ],
+      "top3_scores": [
+        6.0595,
+        5.8245,
+        4.3423
+      ]
+    },
+    {
+      "id": "eval_049",
+      "question": "Danh sách cử tri đi bầu cử phải được dán công khai ở đâu và trước ngày bầu cử bao lâu thì người dân mới kiểm tra được?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 32 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+      "relevant_articles": [
+        "14:32"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10406.0,
+      "top3_citations": [
+        "Điều 32 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 91 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 24, Khoản 3 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13"
+      ],
+      "top3_scores": [
+        3.5719,
+        -0.0603,
+        -0.1293
+      ]
+    },
+    {
+      "id": "eval_050",
+      "question": "Nếu đại biểu Quốc hội phát hiện sai phạm và yêu cầu xử lý, thì cơ quan đó phải trả lời lại trong bao nhiêu ngày?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 34 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+      "relevant_articles": [
+        "15:34"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 11818.29,
+      "top3_citations": [
+        "Điều 34 — Luật Tổ chức Quốc hội số 57/2014/QH13",
+        "Điều 33 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13",
+        "Điều 46, Khoản 4 — Luật Bầu cử đại biểu Quốc hội và đại biểu Hội đồng nhân dân số 85/2015/QH13"
+      ],
+      "top3_scores": [
+        3.7833,
+        0.2863,
+        -2.2795
+      ]
+    },
+    {
+      "id": "eval_051",
+      "question": "Viện kiểm sát có quyền hạn gì khi theo dõi các vụ việc liên quan đến dẫn độ hay chuyển giao người đang thi hành án không?",
+      "domain": "Hiến pháp & Tổ chức nhà nước",
+      "expected_citation": "Điều 33 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+      "relevant_articles": [
+        "16:33"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10595.4,
+      "top3_citations": [
+        "Điều 33 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+        "Điều 28 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13",
+        "Điều 25 — Luật Tổ chức Viện kiểm sát nhân dân số 63/2014/QH13"
+      ],
+      "top3_scores": [
+        4.4706,
+        3.025,
+        2.0114
+      ]
+    },
+    {
+      "id": "eval_052",
+      "question": "Khi chính quyền cưỡng chế bắt mình kiểm đếm đất đai thì họ có phải làm công khai và chỉ được làm trong giờ hành chính không?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 88, Khoản 1 — Luật Đất đai số 31/2024/QH15",
+      "relevant_articles": [
+        "17:88"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 14013.11,
+      "top3_citations": [
+        "Điều 88, Khoản 1 — Luật Đất đai số 31/2024/QH15",
+        "Điều 88 — Luật Đất đai số 31/2024/QH15",
+        "Điều 89 — Luật Đất đai số 31/2024/QH15"
+      ],
+      "top3_scores": [
+        4.3269,
+        4.2312,
+        1.2416
+      ]
+    },
+    {
+      "id": "eval_053",
+      "question": "Chủ đầu tư dự án bất động sản được phép bán đất nền hoặc cho thuê đất dưới những hình thức nào?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 28, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+      "relevant_articles": [
+        "18:28"
+      ],
+      "first_hit_rank": 2,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 0.5,
+      "latency_ms": 10589.82,
+      "top3_citations": [
+        "Điều 23, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 28, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15",
+        "Điều 10, Khoản 1 — Luật Kinh doanh bất động sản số 29/2023/QH15"
+      ],
+      "top3_scores": [
+        3.545,
+        3.3246,
+        3.1454
+      ]
+    },
+    {
+      "id": "eval_054",
+      "question": "Trong kế hoạch cải tạo hoặc xây dựng lại khu chung cư cũ thì cần phải có những nội dung cơ bản gì?",
+      "domain": "Đất đai & Bất động sản",
+      "expected_citation": "Điều 66 — Luật Nhà ở số 27/2023/QH15",
+      "relevant_articles": [
+        "19:66"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9592.99,
+      "top3_citations": [
+        "Điều 66 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 64, Khoản 2 — Luật Nhà ở số 27/2023/QH15",
+        "Điều 64 — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        4.0698,
+        2.7709,
+        1.9319
+      ]
+    },
+    {
+      "id": "eval_055",
+      "question": "Công ty bắt tôi thử việc thì lương tối thiểu họ phải trả cho tôi là bao nhiêu phần trăm lương chính thức?",
+      "domain": "Lao động",
+      "expected_citation": "Điều 27 — Bộ luật Lao động 2019",
+      "relevant_articles": [
+        "1:27"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9797.58,
+      "top3_citations": [
+        "Điều 27 — Bộ luật Lao động 2019",
+        "Điều 135 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 113 — Bộ luật Lao động 2019"
+      ],
+      "top3_scores": [
+        0.1122,
+        -4.9622,
+        -6.396
+      ]
+    },
+    {
+      "id": "eval_056",
+      "question": "Nếu tôi cho người ta vay tiền thì mức lãi suất cao nhất tôi được phép lấy là bao nhiêu phần trăm một năm?",
+      "domain": "Dân sự",
+      "expected_citation": "Điều 468 — Bộ luật Dân sự 2015",
+      "relevant_articles": [
+        "2:468"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 9750.08,
+      "top3_citations": [
+        "Điều 468 — Bộ luật Dân sự 2015",
+        "Điều 158, Khoản 5, Điểm b — Luật Đất đai số 31/2024/QH15",
+        "Điều 117 — Luật Nhà ở số 27/2023/QH15"
+      ],
+      "top3_scores": [
+        -0.7615,
+        -6.8335,
+        -7.3672
+      ]
+    },
+    {
+      "id": "eval_057",
+      "question": "Khi mới đăng ký mở công ty, tôi có bao nhiêu ngày để hoàn thành việc góp đủ vốn như đã cam kết?",
+      "domain": "Doanh nghiệp & Đầu tư",
+      "expected_citation": "Điều 47 — Luật Doanh nghiệp 2020",
+      "relevant_articles": [
+        "3:47"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 11784.25,
+      "top3_citations": [
+        "Điều 47 — Luật Doanh nghiệp 2020",
+        "Điều 113 — Luật Sở hữu trí tuệ số 50/2005/QH11",
+        "Điều 119 — Luật Sở hữu trí tuệ số 50/2005/QH11"
+      ],
+      "top3_scores": [
+        4.1428,
+        -2.852,
+        -3.1592
+      ]
+    },
+    {
+      "id": "eval_058",
+      "question": "Vợ tôi đang mang bầu mà tôi muốn nộp đơn ly hôn thì pháp luật có cho phép hay không?",
+      "domain": "Hôn nhân & Gia đình",
+      "expected_citation": "Điều 51 — Luật Hôn nhân và Gia đình 2014",
+      "relevant_articles": [
+        "4:51"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 10869.28,
+      "top3_citations": [
+        "Điều 51 — Luật Hôn nhân và Gia đình 2014",
+        "Điều 31, Khoản 1, Điểm d — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14",
+        "Điều 25 — Luật Hòa giải, đối thoại tại Tòa án số 58/2020/QH14"
+      ],
+      "top3_scores": [
+        -1.5579,
+        -3.9764,
+        -4.3747
+      ]
+    },
+    {
+      "id": "eval_059",
+      "question": "Con nhà tôi bao nhiêu tuổi thì được phép lái xe máy đi học, và bao nhiêu tuổi mới được thi bằng lái xe các loại?",
+      "domain": "Giao thông",
+      "expected_citation": "Điều 59 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+      "relevant_articles": [
+        "5:59"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 3288.0,
+      "top3_citations": [
+        "Điều 59 — Luật Trật tự, an toàn giao thông đường bộ 2024",
+        "Điều 20 — Bộ luật Dân sự 2015",
+        "Điều 29 — Hiến pháp năm 2013"
+      ],
+      "top3_scores": [
+        -3.8399,
+        -4.5916,
+        -5.6035
+      ]
+    },
+    {
+      "id": "eval_060",
+      "question": "Người nước ngoài muốn góp vốn với đối tác Việt Nam để mở công ty chuyên về du lịch, lữ hành thì có được không?",
+      "domain": "Hành chính & Tố tụng",
+      "expected_citation": "Điều 38 — Luật Du lịch số 09/2017/QH14",
+      "relevant_articles": [
+        "8:38"
+      ],
+      "first_hit_rank": 1,
+      "recall_at_5": 1.0,
+      "recall_at_10": 1.0,
+      "rr": 1.0,
+      "latency_ms": 2295.07,
+      "top3_citations": [
+        "Điều 38 — Luật Du lịch số 09/2017/QH14",
+        "Điều 30 — Luật Du lịch số 09/2017/QH14",
+        "Điều 44 — Luật Du lịch số 09/2017/QH14"
+      ],
+      "top3_scores": [
+        4.8103,
+        -1.1763,
+        -1.1948
+      ]
+    }
+  ]
+}
