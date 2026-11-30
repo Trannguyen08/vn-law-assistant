@@ -238,25 +238,25 @@ class SemanticRetrievalPipeline:
                         (h.get("document_id"), str(h.get("dieu") or h.get("chunk_id"))) for h in hits
                     }
                     for sq in sub_qs:
-                        sq_best = reranker.rerank(
+                        sq_ranked = reranker.rerank(
                             query=sq,
                             candidates=candidates[:rerank_input_k],
-                            top_k=1,
+                            top_k=2,
                             relaxed=True,
                         )
-                        if sq_best:
-                            best_hit = sq_best[0]
+                        for best_hit in sq_ranked:
                             bkey = (best_hit.get("document_id"), str(best_hit.get("dieu") or best_hit.get("chunk_id")))
-                            if bkey not in seen_keys and float(best_hit.get("rerank_score", -99.0)) > -4.0:
+                            if bkey not in seen_keys and float(best_hit.get("rerank_score", -99.0)) > -5.5:
                                 seen_keys.add(bkey)
                                 hits.append(best_hit)
+                                break
                     hits = hits[:final_k]
-                # Self-healing: nếu auto-domain filter (không phải user chọn) cho top_score < 0.0
+                # Self-healing: nếu auto-domain filter (không phải user chọn) cho top_score < -1.5
                 # nghĩa là đã phân loại nhầm lĩnh vực -> tự động tìm lại toàn cục không filter domain
                 if (
                     effective_domain
                     and not linh_vuc
-                    and (not hits or float(hits[0].get("rerank_score", 0.0)) < 0.0)
+                    and (not hits or float(hits[0].get("rerank_score", 0.0)) < -1.5)
                 ):
                     logger.info(
                         "Auto-domain '%s' có top rerank_score < 0 -> self-healing fallback tìm toàn cục.",
