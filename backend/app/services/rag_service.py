@@ -55,20 +55,26 @@ def extract_query_keywords(question: str) -> List[str]:
 
 
 def _extract_best_sentences(snippet: str, keywords: List[str], max_sentences: int = 3) -> List[str]:
-    """Chọn ra các câu/khoản chứa thông tin trả lời trực tiếp nhất trong đoạn luật."""
-    lines = [ln.strip() for ln in (snippet or "").split("\n") if ln.strip()]
-    # Bỏ dòng tiêu đề Điều đầu tiên nếu có dòng nội dung phía sau
-    body_lines = lines[1:] if len(lines) > 1 and lines[0].lower().startswith("điều ") else lines
+    """Chọn ra các câu/khoản đầy đủ (đã nối dòng bị ngắt từ PDF) chứa thông tin trả lời trực tiếp nhất."""
+    # Nối các dòng bị ngắt giữa câu trong PDF (không phải đầu Khoản/Điểm/Điều)
+    raw_lines = [ln.strip() for ln in (snippet or "").split("\n") if ln.strip()]
+    merged: List[str] = []
+    for ln in raw_lines:
+        is_struct_start = bool(re.match(r"^(?:Điều\s+\d+|Khoản\s+\d+|\d+\.\s+|[a-zđ]\)\s+)", ln, re.I))
+        if merged and not is_struct_start and not merged[-1].endswith((".", ":", ";")):
+            merged[-1] = f"{merged[-1]} {ln}"
+        else:
+            merged.append(ln)
+    body_lines = merged[1:] if len(merged) > 1 and merged[0].lower().startswith("điều ") else merged
     scored = []
     for ln in body_lines:
         low = ln.lower()
         kw_hits = sum(2 if " " in kw and kw in low else (1 if kw in low else 0) for kw in keywords)
         fact_hits = len(RE_KEY_LEGAL_FACTS.findall(ln))
-        score = kw_hits * 3 + fact_hits * 2 + (1 if len(ln) > 25 else 0)
+        score = kw_hits * 3 + fact_hits * 2 + (1 if len(ln) > 40 else 0)
         scored.append((score, ln))
     scored.sort(key=lambda x: x[0], reverse=True)
     top = [ln for _s, ln in scored[:max_sentences]]
-    # Giữ nguyên thứ tự xuất hiện ban đầu cho dễ đọc
     return [ln for ln in body_lines if ln in top][:max_sentences]
 
 
@@ -89,6 +95,18 @@ def _extract_key_badges(citations: List[Dict[str, Any]], keywords: List[str]) ->
     return badges
 
 
+def _infer_issuer(so_hieu: Optional[str], doc_name: Optional[str]) -> str:
+    sh = (so_hieu or "").upper()
+    name = (doc_name or "").lower()
+    if "NĐ-CP" in sh or "ND-CP" in sh or "nghị định" in name:
+        return "Chính phủ"
+    if "TT-" in sh or "TTLT" in sh or "thông tư" in name:
+        return "Bộ / Cơ quan ngang Bộ"
+    if "QĐ-TTG" in sh or "quyết định" in name:
+        return "Thủ tướng Chính phủ"
+    return "Quốc hội"
+
+
 def _format_hits_to_citations(hits: List[Dict[str, Any]], keywords: List[str]) -> List[Dict[str, Any]]:
     citations = []
     for h in hits:
@@ -100,7 +118,7 @@ def _format_hits_to_citations(hits: List[Dict[str, Any]], keywords: List[str]) -
             "document_id": h["document_id"],
             "document_name": h["document_name"],
             "so_hieu": h.get("so_hieu"),
-            "co_quan_ban_hanh": "Quốc hội",
+            "co_quan_ban_hanh": _infer_issuer(h.get("so_hieu"), h.get("document_name")),
             "dieu_so": dieu_so,
             "citation": h["citation"],
             "structure_path": h.get("structure_path") or h["citation"],
@@ -202,6 +220,52 @@ def retrieve_citations(
     return citations
 
 
+def _suggest_fallback_followups(question: str, citations: List[Dict[str, Any]]) -> List[str]:
+    """Sinh 3 câu hỏi gợi ý theo lĩnh vực khi chạy chế độ extractive fallback."""
+    combined = (question + " " + " ".join(c.get("document_name") or "" for c in citations[:3])).lower()
+    if any(k in combined for k in ("thuế", "hóa đơn", "trốn thuế")):
+        return [
+            "Chậm nộp thuế bị tính tiền chậm nộp bao nhiêu phần trăm mỗi ngày?",
+            "Mức phạt hành vi trốn thuế đối với hộ kinh doanh và doanh nghiệp khác nhau thế nào?",
+            "Trốn thuế từ bao nhiêu tiền thì bị truy cứu trách nhiệm hình sự?",
+        ]
+    if any(k in combined for k in ("giao thông", "đèn đỏ", "nồng độ cồn", "giấy phép lái xe", "xe máy", "ô tô")):
+        return [
+            "Mức phạt vi phạm nồng độ cồn đối với xe máy và ô tô hiện nay là bao nhiêu?",
+            "Giấy phép lái xe có bao nhiêu điểm và khi nào bị trừ hết điểm?",
+            "Không mang theo giấy phép lái xe hoặc đăng ký xe bị phạt bao nhiêu tiền?",
+        ]
+    if any(k in combined for k in ("lao động", "thai sản", "thử việc", "bảo hiểm xã hội", "sa thải", "hợp đồng lao động")):
+        return [
+            "Người lao động nghỉ việc không báo trước có bị mất trợ cấp hay phải bồi thường không?",
+            "Mức lương thử việc tối thiểu và thời gian thử việc tối đa là bao lâu?",
+            "Điều kiện hưởng trợ cấp thất nghiệp và bảo hiểm xã hội một lần mới nhất là gì?",
+        ]
+    if any(k in combined for k in ("hôn nhân", "ly hôn", "kết hôn", "nuôi con", "tài sản chung")):
+        return [
+            "Tài sản chung của vợ chồng được chia như thế nào khi ly hôn?",
+            "Quyền nuôi con dưới 36 tháng tuổi khi ly hôn thuộc về ai?",
+            "Thủ tục ly hôn đơn phương và thời gian giải quyết mất bao lâu?",
+        ]
+    if any(k in combined for k in ("đất đai", "sổ đỏ", "nhà ở", "thuê nhà", "chuyển nhượng")):
+        return [
+            "Điều kiện cấp giấy chứng nhận quyền sử dụng đất (sổ đỏ) theo Luật Đất đai mới nhất?",
+            "Khi mua bán, chuyển nhượng đất cần đóng những loại thuế, phí nào?",
+            "Thời hạn sử dụng đất ở và đất nông nghiệp được quy định như thế nào?",
+        ]
+    if any(k in combined for k in ("doanh nghiệp", "công ty", "góp vốn", "hộ kinh doanh")):
+        return [
+            "Thời hạn góp vốn điều lệ khi thành lập công ty TNHH là bao lâu?",
+            "Hộ kinh doanh khi nào bắt buộc phải đăng ký kinh doanh và xuất hóa đơn điện tử?",
+            "Thủ tục tạm ngừng kinh doanh hoặc giải thể doanh nghiệp gồm những bước nào?",
+        ]
+    return [
+        "Mức xử phạt hành chính cụ thể cho hành vi vi phạm trong trường hợp này là bao nhiêu?",
+        "Thời hiệu xử lý hoặc thời hạn giải quyết theo quy định hiện hành là bao lâu?",
+        "Cần chuẩn bị hồ sơ, thủ tục gì để thực hiện quyền và nghĩa vụ theo quy định này?",
+    ]
+
+
 def _build_extractive_answer(question: str, citations: List[Dict[str, Any]], keywords: List[str]) -> str:
     """Sinh câu trả lời rõ ràng, cô đọng, nổi bật trọng tâm khi chạy chế độ Extractive."""
     if not citations:
@@ -211,20 +275,28 @@ def _build_extractive_answer(question: str, citations: List[Dict[str, Any]], key
     best_lines = _extract_best_sentences(top["snippet"], keywords, max_sentences=3)
     so_hieu_str = f" ({top['so_hieu']})" if top.get("so_hieu") else ""
 
+    summary_line = best_lines[0] if best_lines else (top["snippet"] or "")[:240]
     lines = [
-        f"### Điểm chính cần lưu ý",
-        f"Theo **{top['citation']}**{so_hieu_str}:",
+        "### Tóm tắt nhanh",
+        f"Theo **{top['citation']}**{so_hieu_str}: {summary_line}",
+        "",
+        "### Chi tiết theo quy định",
     ]
     for bl in best_lines:
         lines.append(f"- {bl}")
 
     if len(citations) > 1:
-        lines.append("\n### Căn cứ pháp lý liên quan khác")
         for idx, c in enumerate(citations[1:3], start=2):
             sh = f" ({c['so_hieu']})" if c.get("so_hieu") else ""
             sub_lines = _extract_best_sentences(c["snippet"], keywords, max_sentences=2)
-            summary = " ".join(sub_lines) if sub_lines else c["snippet"][:300]
-            lines.append(f"- **[{idx}] {c['citation']}**{sh}: {summary}")
+            summary = " ".join(sub_lines) if sub_lines else c["snippet"][:260]
+            lines.append(f"- **{c['citation']}**{sh}: {summary}")
+
+    followups = _suggest_fallback_followups(question, citations)
+    lines.append("")
+    lines.append("### Có thể bạn cũng quan tâm")
+    for fq in followups:
+        lines.append(f"- {fq}")
 
     return "\n".join(lines)
 
@@ -396,16 +468,22 @@ def build_paginated_official_document(
 
 
 GROUNDED_SYSTEM_PROMPT = (
-    "Bạn là trợ lý tra cứu văn bản pháp luật Việt Nam chính xác, trung thực và dễ hiểu.\n"
+    "Bạn là trợ lý tư vấn tra cứu pháp luật Việt Nam: chính xác, trung thực, trình bày mạch lạc để người dân bình thường đọc 5 giây là nắm được ý chính.\n"
     "QUY TẮC BẮT BUỘC:\n"
-    "1. CHỈ sử dụng thông tin từ các đoạn luật được cung cấp trong phần NGỮ CẢNH PHÁP LÝ. "
-    "TUYỆT ĐỐI KHÔNG tự suy diễn hay bịa đặt điều luật không có trong ngữ cảnh.\n"
-    "2. Mở đầu bằng mục `### Điểm chính cần lưu ý` tóm tắt ngắn gọn, **in đậm** các con số/thời hạn/quy định quan trọng.\n"
-    "3. Mọi nhận định pháp lý BẮT BUỘC trích dẫn rõ: Tên văn bản, số hiệu (nếu có), Điều, Khoản tương ứng.\n"
-    "4. Nếu ngữ cảnh có cảnh báo văn bản 'Hết hiệu lực' hoặc 'Hết hiệu lực một phần', phải nhắc rõ cảnh báo hiệu lực này cho người dùng.\n"
-    "5. Nếu ngữ cảnh không đủ căn cứ để trả lời câu hỏi, hãy nói rõ 'Chưa tìm thấy căn cứ pháp lý đủ rõ trong dữ liệu hiện có' và dừng lại, không đoán.\n"
-    f"6. Luôn kết thúc câu trả lời bằng dòng lưu ý: *{DISCLAIMER}*\n"
-    "7. Trình bày gọn đẹp bằng Markdown tiếng Việt."
+    "1. CHỈ sử dụng căn cứ từ các đoạn luật trong phần NGỮ CẢNH PHÁP LÝ. TUYỆT ĐỐI KHÔNG tự bịa mức phạt, con số hay điều luật không có trong ngữ cảnh.\n"
+    "2. Diễn đạt lại tự nhiên, dễ hiểu; KHÔNG chép nguyên văn cả đoạn luật dài dòng thành một khối chữ khó đọc. Mọi kết luận phải kèm trích dẫn ngắn gọn (ví dụ: *Điều 17, Nghị định 125/2020/NĐ-CP*).\n"
+    "3. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực.\n"
+    "4. Nếu ngữ cảnh không đủ căn cứ để trả lời trực tiếp câu hỏi, hãy nói thẳng trong mục Tóm tắt nhanh: 'Hiện chưa có đủ căn cứ trực tiếp trong dữ liệu để kết luận chính xác câu hỏi này' và chỉ nêu thông tin liên quan gần nhất (nếu có), không suy đoán.\n"
+    "5. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
+    "### Tóm tắt nhanh\n"
+    "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: Có/Không, hậu quả chính, mức phạt hoặc thời hạn cốt lõi; **in đậm** các con số/mốc quan trọng nhất.)\n\n"
+    "### Chi tiết theo quy định\n"
+    "(3–5 gạch đầu dòng ngắn gọn, phân chia rõ theo từng trường hợp/mức độ nếu có. Mỗi ý chỉ 1–2 câu, nêu rõ căn cứ Điều, Khoản, Số hiệu văn bản.)\n\n"
+    "### Cần làm rõ thêm\n"
+    "(CHỈ viết mục này khi câu hỏi của người dùng còn chung chung hoặc thiếu dữ kiện quan trọng ảnh hưởng trực tiếp đến kết quả/mức phạt — ví dụ: là cá nhân, hộ kinh doanh hay doanh nghiệp; loại xe máy hay ô tô; số tiền/mức độ vi phạm; đã ký hợp đồng hay chưa... Viết 1–2 câu hỏi ngắn dạng gạch đầu dòng `- ...` để người dùng bổ sung. Nếu câu hỏi đã đủ rõ ràng thì BỎ HẲN mục này.)\n\n"
+    "### Có thể bạn cũng quan tâm\n"
+    "(LUÔN gợi ý đúng 3 câu hỏi ngắn gọn, thực tế dạng gạch đầu dòng `- ...` xoay quanh cùng lĩnh vực/vấn đề người dùng vừa hỏi để họ có thể bấm hỏi tiếp ngay.)\n\n"
+    f"Cuối cùng kết thúc bằng dòng lưu ý: *{DISCLAIMER}*"
 )
 
 
@@ -439,31 +517,46 @@ def _build_llm_context(
     return text
 
 
-def _stream_gemini_answer(question: str, context_text: str) -> Generator[str, None, None]:
-    """Gọi Gemini API dạng streaming SSE (thinkingBudget=0 để giảm độ trễ token đầu tiên)."""
+def _stream_gemini_answer(
+    question: str,
+    context_text: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    model_override: Optional[str] = None,
+) -> Generator[str, None, None]:
+    """Gọi Gemini API dạng streaming SSE (hỗ trợ lịch sử hội thoại và tự động chuyển model dự phòng)."""
     rcfg = get_retrieval_config()
     api_key = os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY chưa được cấu hình")
-    model = str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
-    timeout = float(rcfg.llm.get("timeout_seconds", 25.0))
+    model = model_override or str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
+    timeout = min(float(rcfg.llm.get("timeout_seconds", 18.0)), 18.0)
     temperature = float(rcfg.llm.get("temperature", 0.1))
-    max_tokens = int(rcfg.llm.get("max_tokens", 1200))
+    max_tokens = max(int(rcfg.llm.get("max_tokens", 1600)), 1400)
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+
+    contents: List[Dict[str, Any]] = []
+    if history:
+        for turn in history[-4:]:
+            role = "model" if turn.get("role") == "assistant" else "user"
+            txt = (turn.get("content") or "").strip()[:450]
+            if txt:
+                contents.append({"role": role, "parts": [{"text": txt}]})
+    contents.append(
+        {
+            "role": "user",
+            "parts": [
+                {
+                    "text": f"NGỮ CẢNH PHÁP LÝ:\n{context_text}\n\nCÂU HỎI CỦA NGƯỜI DÙNG:\n{question}"
+                }
+            ],
+        }
+    )
+
     payload = {
         "systemInstruction": {"parts": [{"text": GROUNDED_SYSTEM_PROMPT}]},
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "text": f"NGỮ CẢNH PHÁP LÝ:\n{context_text}\n\nCÂU HỎI CỦA NGƯỜI DÙNG:\n{question}"
-                    }
-                ],
-            }
-        ],
+        "contents": contents,
         "generationConfig": {
             "temperature": temperature,
             "maxOutputTokens": max_tokens,
@@ -559,21 +652,27 @@ def stream_rag_answer(
 
     context_text = _build_llm_context(citations, warnings, related_documents)
 
-    # 1. Ưu tiên Gemini API streaming thực (giảm TTFT xuống ~2-3s)
+    # 1. Ưu tiên Gemini API streaming thực (tự động chuyển sang gemini-3-flash-preview nếu model chính gặp 503/timeout)
     if has_gemini and settings.app_env != "test":
-        try:
-            t_gen = time.perf_counter()
-            emitted = False
-            for delta in _stream_gemini_answer(question, context_text):
-                emitted = True
-                yield f"data: {json.dumps({'type': 'token', 'text': delta}, ensure_ascii=False)}\n\n"
-            if emitted:
-                gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
-                logger.info("RAG generate (Gemini stream) xong trong %.1fms", gen_ms)
-                yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
-                return
-        except Exception as exc:
-            logger.warning("Gemini API streaming lỗi (%s), chuyển sang fallback.", exc)
+        rcfg = get_retrieval_config()
+        primary_model = str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
+        fallback_models = [primary_model]
+        if "gemini-3-flash-preview" not in fallback_models:
+            fallback_models.append("gemini-3-flash-preview")
+        for m_name in fallback_models:
+            try:
+                t_gen = time.perf_counter()
+                emitted = False
+                for delta in _stream_gemini_answer(question, context_text, history=history, model_override=m_name):
+                    emitted = True
+                    yield f"data: {json.dumps({'type': 'token', 'text': delta}, ensure_ascii=False)}\n\n"
+                if emitted:
+                    gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
+                    logger.info("RAG generate (Gemini stream %s) xong trong %.1fms", m_name, gen_ms)
+                    yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+                    return
+            except Exception as exc:
+                logger.warning("Gemini API (%s) lỗi (%s), thử model dự phòng...", m_name, exc)
 
     # 2. Claude API nếu có key
     if settings.anthropic_api_key:

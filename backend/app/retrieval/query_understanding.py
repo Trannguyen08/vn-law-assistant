@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -29,14 +30,25 @@ from app.retrieval.config import RetrievalConfig, get_retrieval_config
 logger = logging.getLogger(__name__)
 
 KNOWN_DOMAINS: List[str] = [
+    "Thuế & Tài chính",
+    "Hình sự",
     "Lao động",
+    "Lao động & BHXH",
     "Dân sự",
     "Doanh nghiệp & Đầu tư",
     "Hôn nhân & Gia đình",
     "Giao thông",
     "An ninh mạng & Công nghệ",
+    "An ninh mạng & CNTT",
+    "Đất đai",
     "Đất đai & Bất động sản",
+    "Nhà ở & Xây dựng",
+    "Giáo dục",
+    "Y tế",
+    "Môi trường & Tài nguyên",
     "Hành chính & Tố tụng",
+    "Hành chính & Cư trú",
+    "Quốc phòng & An ninh",
     "Hiến pháp & Tổ chức nhà nước",
 ]
 
@@ -79,14 +91,17 @@ def expand_query_with_synonyms(
     synonyms: List[Dict[str, List[str]]],
     max_terms: int = 4,
 ) -> Optional[str]:
-    """Mở rộng câu hỏi đời thường bằng các cụm thuật ngữ pháp lý tương ứng trong từ điển."""
-    low = (query or "").lower()
+    """Thay thế trực tiếp cụm từ đời thường bằng thuật ngữ pháp lý chuẩn (loại nhiễu văn nói cho BM25 & Reranker)."""
+    rewritten = (query or "").strip()
+    low = rewritten.lower()
     matched_legal: List[str] = []
     seen = set()
+    replaced_any = False
     for entry in synonyms:
-        colloquials = entry.get("colloquial") or []
+        colloquials = sorted((entry.get("colloquial") or []), key=len, reverse=True)
         legals = entry.get("legal") or []
-        if any(c.lower() in low for c in colloquials):
+        hit_colloq = next((c for c in colloquials if c.lower() in low), None)
+        if hit_colloq:
             for term in legals:
                 t_low = term.lower()
                 if t_low not in low and t_low not in seen:
@@ -94,11 +109,39 @@ def expand_query_with_synonyms(
                     matched_legal.append(term)
                     if len(matched_legal) >= max_terms:
                         break
+            if legals:
+                rewritten = re.sub(re.escape(hit_colloq), legals[0], rewritten, flags=re.IGNORECASE)
+                low = rewritten.lower()
+                replaced_any = True
         if len(matched_legal) >= max_terms:
             break
     if not matched_legal:
         return None
-    return f"{query.strip()} ({', '.join(matched_legal)})"
+    if replaced_any:
+        extra = [t for t in matched_legal if t.lower() not in rewritten.lower()]
+        return f"{rewritten} {' '.join(extra)}".strip() if extra else rewritten.strip()
+    return f"{rewritten} {' '.join(matched_legal)}".strip()
+
+
+_INFORMAL_MAP = [
+    (re.compile(r"\b(k|ko|kh|kô)\b", re.IGNORECASE), "không"),
+    (re.compile(r"\b(đc|dc)\b", re.IGNORECASE), "được"),
+    (re.compile(r"\b(bnh|bn)\b", re.IGNORECASE), "bao nhiêu"),
+    (re.compile(r"\bgplx\b", re.IGNORECASE), "giấy phép lái xe"),
+    (re.compile(r"\bcccd\b", re.IGNORECASE), "căn cước công dân"),
+    (re.compile(r"\bbhxh\b", re.IGNORECASE), "bảo hiểm xã hội"),
+    (re.compile(r"\bbhyt\b", re.IGNORECASE), "bảo hiểm y tế"),
+    (re.compile(r"\b(hđlđ|hdld)\b", re.IGNORECASE), "hợp đồng lao động"),
+    (re.compile(r"\btncn\b", re.IGNORECASE), "thu nhập cá nhân"),
+]
+
+
+def normalize_informal_vi(text: str) -> str:
+    """Chuẩn hóa nhanh viết tắt/teencode tiếng Việt (0.1ms, không cần gọi LLM)."""
+    out = (text or "").strip()
+    for pat, repl in _INFORMAL_MAP:
+        out = pat.sub(repl, out)
+    return re.sub(r"\s+", " ", out).strip()
 
 
 class QueryUnderstander:
@@ -120,8 +163,11 @@ class QueryUnderstander:
         api_key = os.getenv("GEMINI_API_KEY", "").strip() or getattr(settings, "gemini_api_key", "").strip()
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not configured")
-        model = str(self.config.llm.get("gemini_model", "gemini-3.1-flash-lite"))
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        primary = str(self.config.llm.get("gemini_model", "gemini-3.1-flash-lite"))
+        candidates = [primary]
+        if "gemini-3-flash-preview" not in candidates:
+            candidates.append("gemini-3-flash-preview")
+
         headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -132,10 +178,18 @@ class QueryUnderstander:
                 "thinkingConfig": {"thinkingBudget": 0},
             },
         }
-        resp = httpx.post(url, headers=headers, json=payload, timeout=timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        return data["candidates"][0]["content"]["parts"][0]["text"]
+        last_exc: Optional[Exception] = None
+        for model in candidates:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            try:
+                resp = httpx.post(url, headers=headers, json=payload, timeout=timeout)
+                resp.raise_for_status()
+                data = resp.json()
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception as exc:
+                last_exc = exc
+                continue
+        raise last_exc or RuntimeError("Gemini query understanding failed")
 
     def _build_prompt(
         self,
@@ -159,7 +213,9 @@ class QueryUnderstander:
             "QUY TẮC QUAN TRỌNG:\n"
             "- Chỉ dùng LỊCH SỬ HỘI THOẠI nếu câu hỏi hiện tại phụ thuộc ngữ cảnh trước (vd: 'thế còn...', 'vậy thì...', 'trường hợp đó...'). "
             "Nếu câu hỏi hiện tại đổi sang chủ đề mới hoàn toàn thì BỎ QUA lịch sử.\n"
-            "- Phân loại lĩnh vực theo ĐỐI TƯỢNG PHÁP LÝ CHÍNH của câu hỏi (vd: công chức hỏi về 'mở công ty/thành lập doanh nghiệp' -> 'Doanh nghiệp & Đầu tư', KHÔNG phải 'Hiến pháp & Tổ chức nhà nước').\n"
+            "- Luôn chuẩn hóa ngôn ngữ đời thường/viết tắt (vd: 'k' -> 'không', 'đóng thuế' -> 'nộp thuế/trốn thuế', 'có bị sao không' -> 'bị xử phạt vi phạm hành chính hoặc truy cứu trách nhiệm hình sự như thế nào').\n"
+            "- Khi câu hỏi hỏi về hậu quả pháp lý / chế tài (vd: 'có bị sao không', 'phạt bao nhiêu'), `multi_queries` PHẢI bao gồm cả 2 góc nhìn: (1) xử phạt vi phạm hành chính theo Nghị định chuyên ngành và (2) truy cứu trách nhiệm hình sự theo Bộ luật Hình sự (nếu có tội danh tương ứng như Tội trốn thuế, Tội vi phạm quy định giao thông...).\n"
+            "- Phân loại lĩnh vực theo ĐỐI TƯỢNG PHÁP LÝ CHÍNH của câu hỏi (vd: 'kinh doanh không đóng thuế' -> 'Thuế & Tài chính'; 'mở công ty' -> 'Doanh nghiệp & Đầu tư').\n"
             "- Nếu câu hỏi hỏi 2 ý độc lập (vd: 'có bị cấm hay trừ điểm bằng lái không'), hãy tách rõ vào `sub_questions`.\n\n"
             "Trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích) đúng schema sau:\n"
             "{\n"
@@ -178,14 +234,15 @@ class QueryUnderstander:
         explicit_domain: Optional[str],
         reason: str,
     ) -> Dict[str, Any]:
-        queries = [question]
+        norm_q = normalize_informal_vi(question)
+        queries = [norm_q] if norm_q else [question]
         if bool(self.config.query_understanding.get("enable_synonym_expansion", True)):
-            expanded = expand_query_with_synonyms(question, self._synonyms)
-            if expanded:
+            expanded = expand_query_with_synonyms(norm_q or question, self._synonyms)
+            if expanded and expanded not in queries:
                 queries.append(expanded)
         return {
             "original_question": question,
-            "standalone_question": question,
+            "standalone_question": norm_q or question,
             "legal_query": queries[-1],
             "multi_queries": queries[1:],
             "sub_questions": [],
@@ -213,8 +270,14 @@ class QueryUnderstander:
         if not bool(qcfg.get("enabled", True)):
             return self._fallback_result(q_clean, explicit_domain, "disabled_in_config")
 
-        timeout = float(qcfg.get("llm_timeout_seconds", 15.0))
-        prompt = self._build_prompt(q_clean, history)
+        # Tối ưu tốc độ: với câu hỏi độc lập (không có lịch sử hội thoại) ở môi trường thực tế,
+        # chuẩn hóa cục bộ + từ điển đồng nghĩa pháp lý trong ~1ms (giảm 3-9 giây độ trễ & tránh 503 kép).
+        # Chỉ gọi LLM viết lại câu hỏi khi có lịch sử hội thoại cần nối ngữ cảnh (multi-turn).
+        if self._llm_callable is None and not history:
+            return self._fallback_result(q_clean, explicit_domain, "fast_local_single_turn")
+
+        timeout = min(float(qcfg.get("llm_timeout_seconds", 6.0)), 6.0)
+        prompt = self._build_prompt(normalize_informal_vi(q_clean), history)
 
         try:
             raw_json = (
@@ -275,17 +338,11 @@ class QueryUnderstander:
             for sq in sub_qs:
                 _add_q(sq)
 
-        # Quyết định áp dụng domain filter (chỉ khi bật, không có filter tường minh, domain hợp lệ & confidence >= ngưỡng)
-        threshold = float(qcfg.get("domain_confidence_threshold", 0.78))
+        # CHỈ áp dụng hard domain filter khi người dùng TƯỜNG MINH chọn lĩnh vực trên UI.
+        # Không lọc cứng theo predicted_domain của LLM vì câu hỏi pháp lý thường xuyên lĩnh vực
+        # (vd: Thuế + Hình sự + Doanh nghiệp; Giao thông + Hình sự).
         predicted_domain = parsed.predicted_domain if parsed.predicted_domain in KNOWN_DOMAINS else None
         applied_domain = explicit_domain
-        if (
-            not applied_domain
-            and bool(qcfg.get("enable_domain_classification", True))
-            and predicted_domain
-            and parsed.domain_confidence >= threshold
-        ):
-            applied_domain = predicted_domain
 
         return {
             "original_question": q_clean,

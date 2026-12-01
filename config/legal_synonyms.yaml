@@ -59,8 +59,18 @@ synonyms:
   # Giao thông
   - colloquial: ["bằng lái xe", "trừ điểm bằng lái", "tước bằng lái"]
     legal: ["giấy phép lái xe", "điểm của giấy phép lái xe"]
+  - colloquial: ["vượt đèn đỏ", "không chấp hành đèn tín hiệu", "vượt đèn vàng"]
+    legal: ["không chấp hành hiệu lệnh của đèn tín hiệu giao thông"]
   - colloquial: ["uống rượu lái xe", "uống bia", "uống rượu", "nồng độ cồn", "say xỉn lái xe", "nhậu xong lái xe"]
-    legal: ["điều khiển phương tiện tham gia giao thông đường bộ mà trong máu hoặc hơi thở có nồng độ cồn"]
+    legal: ["trong máu hoặc hơi thở có nồng độ cồn", "miligam/1 lít khí thở"]
+
+  # Thuế & Xử phạt thuế
+  - colloquial: ["không đóng thuế", "k đóng thuế", "ko đóng thuế", "trốn thuế", "không nộp thuế", "chậm nộp thuế", "né thuế"]
+    legal: ["hành vi trốn thuế", "tội trốn thuế", "xử phạt hành vi trốn thuế"]
+  - colloquial: ["đóng thuế", "nộp thuế", "kê khai thuế", "thuế kinh doanh", "hộ kinh doanh đóng thuế"]
+    legal: ["nghĩa vụ nộp thuế", "xử phạt hành vi trốn thuế"]
+  - colloquial: ["không xuất hóa đơn", "mua bán hóa đơn", "hóa đơn giả"]
+    legal: ["sử dụng hóa đơn không hợp pháp", "không lập hóa đơn"]
 
   # An ninh mạng
   - colloquial: ["bôi nhọ trên mạng", "tin giả", "xúc phạm trên facebook", "lừa đảo mạng"]

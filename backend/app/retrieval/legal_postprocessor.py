@@ -129,10 +129,10 @@ class LegalPostProcessor:
             status = entry.get("tinh_trang_hieu_luc") or "Còn hiệu lực"
             base_score = float(entry.get("score", 0.0))
 
-            # 1. Xử lý hiệu lực & cảnh báo
+            # 1. Xử lý hiệu lực & cảnh báo (hỗ trợ cả điểm âm từ Cross-Encoder logit và điểm dương từ RRF)
             if is_fully_expired(status):
                 if prefer_effective:
-                    entry["score"] = round(base_score * expired_penalty, 4)
+                    entry["score"] = round(base_score - abs(base_score) * (1.0 - expired_penalty) - 0.5, 4)
                 entry["effective_warning"] = (
                     f"Cảnh báo: '{entry.get('document_name')}' hiện có tình trạng '{status}'. "
                     "Vui lòng kiểm tra văn bản thay thế mới hơn."
@@ -146,6 +146,22 @@ class LegalPostProcessor:
                 if prefer_effective and base_score > 0:
                     entry["score"] = round(base_score * effective_boost, 4)
                 entry["effective_warning"] = None
+
+            # 1a. Phạt nhẹ các mảnh chunk quá ngắn (< 70 ký tự) bị cắt vụn khi không có nội dung đầy đủ
+            raw_content_len = len((entry.get("content") or "").strip())
+            if raw_content_len < 70:
+                entry["score"] = round(float(entry["score"]) - 1.5, 4)
+
+            # 1a2. Ưu tiên nhẹ văn bản mới hơn khi độ liên quan ngang nhau (cùng topic -> ưu tiên năm ban hành gần nhất)
+            if not is_fully_expired(status) and not target_date:
+                doc_year = entry.get("nam")
+                if not doc_year and entry.get("so_hieu"):
+                    ym = re.search(r"/((?:19|20)\d{2})/", str(entry["so_hieu"]))
+                    if ym:
+                        doc_year = int(ym.group(1))
+                if doc_year and 2010 <= int(doc_year) <= 2030:
+                    recency_bonus = (int(doc_year) - 2013) * 0.025
+                    entry["score"] = round(float(entry["score"]) + recency_bonus, 4)
 
             # 1b. Kiểm tra mốc thời gian (point-in-time)
             if target_date and entry.get("document_id") in doc_effective_map:
@@ -161,7 +177,8 @@ class LegalPostProcessor:
                         else pit_warn
                     )
                     if prefer_effective:
-                        entry["score"] = round(float(entry["score"]) * 0.85, 4)
+                        cur_sc = float(entry["score"])
+                        entry["score"] = round(cur_sc - abs(cur_sc) * 0.15 - 0.3, 4)
 
             # 1c. Cảnh báo tự động từ Legal Graph (văn bản bị thay thế / sửa đổi)
             so_hieu_key = (entry.get("so_hieu") or "").strip().upper().replace("ND-CP", "NĐ-CP")

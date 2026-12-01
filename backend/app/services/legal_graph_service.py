@@ -284,6 +284,121 @@ def extract_relations_from_document(
     return added
 
 
+RE_PARTIAL_CLAUSE_REF = re.compile(
+    r"(?:điều\s+\d+|khoản\s+\d+|điểm\s+[a-zđ]|một\s+số\s+điều|một\s+phần)\s+(?:của\s+)?(?:luật|bộ\s+luật|nghị\s+định|thông\s+tư)",
+    re.IGNORECASE,
+)
+RE_FULL_REPLACE_PHRASE = re.compile(
+    r"(?:thay\s+thế\s+(?:toàn\s+bộ\s+)?(?:nghị\s+định|luật|bộ\s+luật|thông\s+tư)|"
+    r"hết\s+hiệu\s+lực\s+(?:thi\s+hành\s+)?(?:kể\s+từ|toàn\s+bộ))",
+    re.IGNORECASE,
+)
+
+
+def sync_expired_status_from_graph(db: Session) -> Dict[str, Any]:
+    """Tự động đồng bộ trạng thái 'Hết hiệu lực' cho các văn bản bị thay thế toàn bộ trong Legal Graph
+    và các bản mẫu trùng lặp cũ có ít Điều hơn bản toàn văn cùng số hiệu.
+    Có bộ lọc bảo vệ chặt để KHÔNG đánh dấu nhầm các văn bản chỉ bị bãi bỏ/sửa đổi 1 điều khoản nhỏ.
+    """
+    rels = (
+        db.query(DocumentRelation)
+        .filter(
+            DocumentRelation.relation_type == "replaces",
+            DocumentRelation.source_document_id.isnot(None),
+            DocumentRelation.target_document_id.isnot(None),
+        )
+        .all()
+    )
+    docs_by_id = {d.id: d for d in db.query(Document).all()}
+
+    expired_ids: List[int] = []
+    expired_details: List[Dict[str, Any]] = []
+    seen = set()
+
+    for r in rels:
+        src = docs_by_id.get(r.source_document_id)
+        tgt = docs_by_id.get(r.target_document_id)
+        if not src or not tgt or src.id == tgt.id or tgt.id in seen:
+            continue
+        if (tgt.tinh_trang_hieu_luc or "").strip().lower() == "hết hiệu lực":
+            continue
+        src_y = src.nam or 0
+        tgt_y = tgt.nam or 0
+        if src_y < tgt_y:
+            continue
+
+        src_title_low = (src.ten or "").lower()
+        # Không tự động hết hiệu lực nếu văn bản nguồn chỉ là văn bản "sửa đổi, bổ sung một số điều"
+        if "sửa đổi, bổ sung một số điều" in src_title_low and "thay thế" not in src_title_low:
+            continue
+
+        # Với quan hệ seed/manual -> tin cậy trực tiếp; với auto_extract -> kiểm tra chặt câu chữ thay thế toàn bộ
+        # VÀ 2 văn bản phải cùng chủ đề (tránh Luật A bãi bỏ 1 khoản của Luật B khác chủ đề như Luật Việc làm <-> Luật BHXH)
+        if r.source in ("seed", "manual"):
+            is_full_replace = True
+        else:
+            if src.loai_van_ban != tgt.loai_van_ban or src_y <= tgt_y:
+                continue
+            note_txt = r.note or ""
+            stop_t = {"luật", "bộ", "nghị", "định", "thông", "tư", "số", "của", "chính", "phủ", "quy", "chi", "tiết", "một", "điều", "và", "về", "các", "thi", "hành", "hướng", "dẫn", "sửa", "đổi", "bổ", "sung"}
+            src_words = {w for w in re.findall(r"[a-zà-ỹ]{2,}", (src.ten or "").lower()) if w not in stop_t}
+            tgt_words = {w for w in re.findall(r"[a-zà-ỹ]{2,}", (tgt.ten or "").lower()) if w not in stop_t}
+            same_topic = len(src_words & tgt_words) >= 2
+            is_full_replace = (
+                same_topic
+                and bool(RE_FULL_REPLACE_PHRASE.search(note_txt))
+                and not bool(RE_PARTIAL_CLAUSE_REF.search(note_txt))
+            )
+
+        if is_full_replace:
+            tgt.tinh_trang_hieu_luc = "Hết hiệu lực"
+            seen.add(tgt.id)
+            expired_ids.append(tgt.id)
+            expired_details.append({
+                "target_id": tgt.id,
+                "target_so_hieu": tgt.so_hieu,
+                "target_nam": tgt.nam,
+                "replaced_by": src.so_hieu,
+                "replaced_by_nam": src.nam,
+                "source": r.source,
+            })
+
+    # Xử lý các bản mẫu cũ trùng số hiệu (giữ bản toàn văn nhiều Điều hơn, đánh dấu Hết hiệu lực bản rút gọn <15 Điều)
+    by_sh: Dict[str, List[Document]] = {}
+    for d in docs_by_id.values():
+        sh = normalize_so_hieu(d.so_hieu)
+        if sh:
+            by_sh.setdefault(sh, []).append(d)
+    for sh, grp in by_sh.items():
+        if len(grp) < 2:
+            continue
+        grp.sort(key=lambda x: (x.total_articles or 0, len(x.clean_text or "")), reverse=True)
+        best = grp[0]
+        if (best.total_articles or 0) >= 30:
+            for dup in grp[1:]:
+                if (dup.total_articles or 0) < 15 and dup.id not in seen:
+                    if (dup.tinh_trang_hieu_luc or "").strip().lower() != "hết hiệu lực":
+                        dup.tinh_trang_hieu_luc = "Hết hiệu lực"
+                        seen.add(dup.id)
+                        expired_ids.append(dup.id)
+                        expired_details.append({
+                            "target_id": dup.id,
+                            "target_so_hieu": dup.so_hieu,
+                            "target_nam": dup.nam,
+                            "replaced_by": f"full_doc_id={best.id} ({best.total_articles} Điều)",
+                            "replaced_by_nam": best.nam,
+                            "source": "dedup_stub",
+                        })
+
+    if expired_ids:
+        db.commit()
+    return {
+        "expired_count": len(expired_ids),
+        "expired_ids": expired_ids,
+        "details": expired_details,
+    }
+
+
 def link_unresolved_relations(db: Session) -> int:
     """Tự động khớp các quan hệ chưa có source_document_id / target_document_id với Document mới crawl."""
     doc_idx = _build_doc_index(db)
@@ -373,7 +488,9 @@ def get_related_documents_for_ids(
         )
 
         if is_target and not is_source:
-            # Chiều đến: văn bản đang tra cứu (target) được hướng dẫn/sửa đổi/thay thế bởi source
+            # Chiều đến: văn bản đang tra cứu (target) được hướng dẫn/sửa đổi/thay thế bởi source (văn bản MỚI HƠN)
+            if rel.relation_type == "references":
+                continue
             other_id = rel.source_document_id
             other_sh = rel.source_so_hieu
             other_ten = rel.source_ten or rel.source_so_hieu
@@ -381,7 +498,10 @@ def get_related_documents_for_ids(
             label = INCOMING_LABELS.get(rel.relation_type, rel.relation_type)
             anchor_sh = rel.target_so_hieu
         elif is_source and not is_target:
-            # Chiều đi: văn bản đang tra cứu (source) hướng dẫn/sửa đổi/thay thế target
+            # Chiều đi: CHỈ hiện 'guides' (Luật gốc được hướng dẫn), BỎ outgoing replaces/amends/references
+            # để không hiển thị các luật cổ 2005/2007/2012 đã hết hiệu lực làm nhiễu người dùng.
+            if rel.relation_type != "guides":
+                continue
             other_id = rel.target_document_id
             other_sh = rel.target_so_hieu
             other_ten = rel.target_ten or rel.target_so_hieu
@@ -391,10 +511,31 @@ def get_related_documents_for_ids(
         else:
             continue
 
+        # Bỏ các mục chỉ có số hiệu mà không có tên văn bản rõ ràng
+        if not other_ten or other_ten.strip() == other_sh.strip():
+            if other_id is None:
+                continue
+
+        # Bỏ qua các luật tổ chức chung chung luôn xuất hiện ở dòng "Căn cứ ..." đầu mọi Nghị định
+        low_other = (other_ten or "").lower()
+        if direction == "outgoing" and rel.relation_type == "guides" and any(
+            k in low_other
+            for k in (
+                "luật tổ chức chính phủ",
+                "luật tổ chức chính quyền địa phương",
+                "luật ban hành văn bản quy phạm pháp luật",
+                "luật tổ chức quốc hội",
+            )
+        ):
+            continue
+
         dedup_key = (other_sh, rel.relation_type, direction)
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
+
+        # Chỉ hiện note sạch từ seed/manual (tuyệt đối không hiển thị chuỗi cắt ngang từ auto_extract)
+        clean_note = rel.note if rel.source in ("seed", "manual") else None
 
         results.append({
             "relation_id": rel.id,
@@ -405,7 +546,7 @@ def get_related_documents_for_ids(
             "direction": direction,
             "relation_label": label,
             "anchor_so_hieu": anchor_sh,
-            "note": rel.note,
+            "note": clean_note,
             "is_in_database": other_id is not None,
             "source": rel.source,
             "confidence": rel.confidence,

@@ -14,16 +14,37 @@ from app.retrieval.hybrid_retriever import HybridRetriever
 logger = logging.getLogger(__name__)
 
 
-def _deduplicate_by_article(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Khử trùng các chunk cùng 1 Điều trong cùng 1 văn bản (giữ chunk điểm cao nhất)."""
-    seen = set()
+def _is_expired_status(status: Optional[str]) -> bool:
+    low = (status or "").strip().lower()
+    return low == "hết hiệu lực" or low.startswith("hết hiệu lực toàn bộ")
+
+
+def _deduplicate_by_article(hits: List[Dict[str, Any]], max_per_article: int = 3) -> List[Dict[str, Any]]:
+    """Khử trùng theo (document_id, dieu, khoan) và giới hạn tối đa `max_per_article` Khoản/Điều.
+    Cho phép các Điều xử phạt lớn (như Điều 6, Điều 7 Nghị định 168/2024/NĐ-CP có 14-16 Khoản)
+    đưa đúng Khoản cần tìm vào Cross-Encoder Reranker thay vì bị Khoản 1 hoặc chunk cha che mất.
+    """
+    seen_clause = set()
+    article_counts: Dict[tuple, int] = {}
     unique: List[Dict[str, Any]] = []
     for h in hits:
-        dieu = h.get("dieu")
-        key = (h.get("document_id"), str(dieu).strip().lower()) if dieu else ("chunk", h.get("chunk_id"))
-        if key in seen:
-            continue
-        seen.add(key)
+        doc_id = h.get("document_id")
+        dieu = str(h.get("dieu") or "").strip().lower()
+        khoan = str(h.get("khoan") or "").strip().lower()
+        if dieu:
+            clause_key = (doc_id, dieu, khoan)
+            if clause_key in seen_clause:
+                continue
+            art_key = (doc_id, dieu)
+            if article_counts.get(art_key, 0) >= max_per_article:
+                continue
+            seen_clause.add(clause_key)
+            article_counts[art_key] = article_counts.get(art_key, 0) + 1
+        else:
+            c_key = ("chunk", h.get("chunk_id"))
+            if c_key in seen_clause:
+                continue
+            seen_clause.add(c_key)
         unique.append(h)
     return unique
 
@@ -166,8 +187,8 @@ class SemanticRetrievalPipeline:
         t1 = time.perf_counter()
         rerank_input_k = int(self.config.reranker.get("input_top_k", 12))
         final_k = int(top_k or self.config.reranker.get("output_top_k", 5))
-        # Lấy dư trước khi khử trùng theo Điều để đảm bảo đủ ứng viên độc nhất cho Reranker
-        raw_fetch_k = max(rerank_input_k * 3, final_k * 3, 24) if self.use_reranker else max(final_k * 2, 16)
+        # Lấy dư rộng hơn (60+) trước khi lọc văn bản hết hiệu lực & khử trùng theo Khoản
+        raw_fetch_k = max(rerank_input_k * 5, final_k * 8, 60) if self.use_reranker else max(final_k * 4, 30)
 
         if linh_vuc:
             # Người dùng chọn lọc tường minh -> hard filter theo lĩnh vực
@@ -210,8 +231,15 @@ class SemanticRetrievalPipeline:
                 linh_vuc=None,
             )
 
-        # Khử trùng theo (document_id, dieu) trước khi đưa vào Reranker
-        candidates = _deduplicate_by_article(candidates)
+        # Ưu tiên loại bỏ văn bản đã "Hết hiệu lực" toàn bộ TRƯỚC khi đưa vào Reranker
+        # (trừ khi người dùng chủ động tra cứu theo mốc thời gian quá khứ `as_of_date`)
+        if not as_of_date:
+            active_candidates = [c for c in candidates if not _is_expired_status(c.get("tinh_trang_hieu_luc"))]
+            if len(active_candidates) >= final_k:
+                candidates = active_candidates
+
+        # Khử trùng theo (document_id, dieu, khoan) trước khi đưa vào Reranker
+        candidates = _deduplicate_by_article(candidates, max_per_article=3)
         timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
 
         # 3. Cross-Encoder Reranker + Self-healing domain fallback
@@ -228,7 +256,7 @@ class SemanticRetrievalPipeline:
                 )
                 hits = reranker.rerank(
                     query=rerank_query,
-                    candidates=candidates[:rerank_input_k],
+                    candidates=candidates[: max(rerank_input_k, 16)],
                     top_k=final_k,
                     relaxed=is_compound,
                 )

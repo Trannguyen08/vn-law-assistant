@@ -66,8 +66,22 @@ def build_chunks_for_document(db: Session, doc: Document) -> int:
 
     for dieu in dieu_nodes:
         header = f"Điều {dieu.so_thu_tu}. {dieu.tieu_de or ''}".strip()
-        full_body = f"{header}\n{dieu.noi_dung or ''}".strip()
+        intro_text = (dieu.noi_dung or "").strip()
         khoans = [c for c in children_by_parent.get(dieu.id, []) if c.level == "khoan"]
+
+        khoan_blocks: List[str] = []
+        for k in khoans:
+            sub_points = [p for p in children_by_parent.get(k.id, []) if p.level == "diem"]
+            kb = f"{k.so_thu_tu}. {(k.noi_dung or '').strip()}".strip()
+            if sub_points:
+                kb = kb + "\n" + "\n".join(f"  {p.so_thu_tu}) {(p.noi_dung or '').strip()}" for p in sub_points)
+            khoan_blocks.append(kb)
+        children_full_text = "\n".join(khoan_blocks).strip()
+
+        if children_full_text and len(intro_text) < int(len(children_full_text) * 0.7):
+            full_body = "\n".join(part for part in (header, intro_text, children_full_text) if part).strip()
+        else:
+            full_body = "\n".join(part for part in (header, intro_text) if part).strip()
 
         if len(full_body) > MAX_CHUNK_CHARS and khoans:
             for k in khoans:

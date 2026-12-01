@@ -120,21 +120,38 @@ def build_structured_chunks_for_document(
 
     for dieu in dieu_nodes:
         header = f"Điều {dieu.so_thu_tu}. {dieu.tieu_de or ''}".strip()
-        full_body = f"{header}\n{dieu.noi_dung or ''}".strip()
+        intro_text = (dieu.noi_dung or "").strip()
         dieu_path = build_structure_path(dieu, node_by_id)
         khoans = [c for c in children_by_parent.get(dieu.id, []) if c.level == "khoan"]
+
+        # Ghép đầy đủ nội dung các Khoản/Điểm con nếu `dieu.noi_dung` chỉ chứa phần dẫn nhập ngắn
+        khoan_blocks: List[str] = []
+        for k in khoans:
+            sub_points = [p for p in children_by_parent.get(k.id, []) if p.level == "diem"]
+            kb = f"{k.so_thu_tu}. {(k.noi_dung or '').strip()}".strip()
+            if sub_points:
+                kb = kb + "\n" + "\n".join(f"  {p.so_thu_tu}) {(p.noi_dung or '').strip()}" for p in sub_points)
+            khoan_blocks.append(kb)
+        children_full_text = "\n".join(khoan_blocks).strip()
+
+        if children_full_text and len(intro_text) < int(len(children_full_text) * 0.7):
+            full_body = "\n".join(part for part in (header, intro_text, children_full_text) if part).strip()
+        else:
+            full_body = "\n".join(part for part in (header, intro_text) if part).strip()
 
         needs_clause_split = len(full_body) > max_article_chars and bool(khoans)
 
         parent_chunk_id: Optional[int] = None
         if not needs_clause_split or keep_parent_article:
             citation = f"Điều {dieu.so_thu_tu} — {doc.ten}"
-            embed_text = build_contextual_embed_text(doc.ten, dieu_path, full_body)
+            # Nếu Điều đã tách nhỏ theo Khoản/Điểm, chunk cha chỉ giữ tối đa 2500 ký tự đầu để tránh phình index
+            parent_content = full_body[:2500] if needs_clause_split else full_body
+            embed_text = build_contextual_embed_text(doc.ten, dieu_path, parent_content)
             parent_chunk = Chunk(
                 document_id=doc.id,
                 node_id=dieu.id,
                 citation=citation,
-                content=full_body,
+                content=parent_content,
                 meta=_base_meta(
                     structure_path=dieu_path,
                     level="dieu",

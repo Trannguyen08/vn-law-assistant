@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileSearch,
+  HelpCircle,
   Landmark,
   LogOut,
   MessageSquare,
@@ -83,48 +87,51 @@ interface ViewerState {
   query: string
 }
 
-function escapeRegExp(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function getSourceHostLabel(url?: string): string {
+  if (!url) return 'Nguồn gốc'
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '')
+    return host || 'Nguồn gốc'
+  } catch {
+    return 'Nguồn gốc'
+  }
 }
 
-// Highlight các con số pháp lý quan trọng & từ khóa khớp câu hỏi trong văn bản trả lời
+// Highlight các con số pháp lý quan trọng & Điều/Khoản một cách tinh tế, không gây rối mắt
 const KEY_FACT_SOURCE =
   '\\b\\d+(?:[.,]\\d+)?\\s*(?:%|phần trăm|ngày làm việc|ngày|tháng|năm|giờ|tuổi|điểm|triệu đồng|tỷ đồng|đồng|thành viên|cổ đông)\\b|\\bĐiều\\s+\\d+[a-z]?\\b|\\bKhoản\\s+\\d+\\b'
 const KEY_FACT_PATTERN = new RegExp(`(${KEY_FACT_SOURCE})`, 'gi')
 
-function RenderRichInline({ text, highlightTerms = [] }: { text: string; highlightTerms?: string[] }) {
-  // Tách **bold** trước
-  const boldParts = text.split(/(\*\*[^*]+\*\*)/g)
+function RenderRichInline({ text }: { text: string; highlightTerms?: string[] }) {
+  // Hỗ trợ cả **bold** lẫn *italic*
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g)
   return (
     <>
-      {boldParts.map((part, idx) => {
-        if (part.startsWith('**') && part.endsWith('**')) {
+      {tokens.map((part, idx) => {
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
           return (
             <strong key={idx} className="font-semibold text-slate-950">
               {part.slice(2, -2)}
             </strong>
           )
         }
-        // Highlight số liệu pháp lý & từ khóa quan trọng (chỉ 1 capture group duy nhất để split không lặp chữ)
-        const extra = highlightTerms.filter((t) => t.length >= 4).slice(0, 4)
-        const combinedRegex = extra.length
-          ? new RegExp(`(${KEY_FACT_SOURCE}|${extra.map(escapeRegExp).join('|')})`, 'gi')
-          : KEY_FACT_PATTERN
-        const segments = part.split(combinedRegex)
+        if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+          return (
+            <em key={idx} className="italic text-slate-700">
+              {part.slice(1, -1)}
+            </em>
+          )
+        }
+        const segments = part.split(KEY_FACT_PATTERN)
         return (
           <span key={idx}>
             {segments.map((seg, si) => {
               if (!seg) return null
               if (si % 2 === 1) {
-                const isNumberFact = /\d/.test(seg) || /^điều\s|^khoản\s/i.test(seg)
                 return (
                   <mark
                     key={si}
-                    className={
-                      isNumberFact
-                        ? 'bg-amber-200/90 text-amber-950 font-semibold px-1 py-0.5 rounded'
-                        : 'bg-blue-100/80 text-blue-950 px-0.5 rounded'
-                    }
+                    className="bg-amber-100/90 text-amber-950 font-semibold px-1 py-0.5 rounded"
                   >
                     {seg}
                   </mark>
@@ -139,54 +146,215 @@ function RenderRichInline({ text, highlightTerms = [] }: { text: string; highlig
   )
 }
 
-function FormattedAnswer({ text, matchTerms = [] }: { text: string; matchTerms?: string[] }) {
+interface ParsedAnswer {
+  warnings: string[]
+  summary: string[]
+  details: string[]
+  clarifying: string[]
+  followups: string[]
+  disclaimer: string
+}
+
+function parseStructuredAnswer(text: string): ParsedAnswer {
+  const result: ParsedAnswer = {
+    warnings: [],
+    summary: [],
+    details: [],
+    clarifying: [],
+    followups: [],
+    disclaimer: '',
+  }
   const lines = text.split('\n')
-  return (
-    <div className="space-y-2 text-[14.5px] leading-relaxed text-slate-800">
-      {lines.map((raw, i) => {
-        const line = raw.trim()
-        if (!line) return <div key={i} className="h-1" />
+  let section: 'none' | 'summary' | 'details' | 'clarifying' | 'followups' = 'none'
 
-        if (line.startsWith('### ')) {
-          return (
-            <div
-              key={i}
-              className="flex items-center gap-2 pt-2 pb-1 text-sm font-bold text-blue-900 border-b border-blue-100"
-            >
-              <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>{line.slice(4)}</span>
-            </div>
-          )
-        }
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line || line === '---') continue
 
+    if (line.startsWith('> ')) {
+      result.warnings.push(line.slice(2).trim())
+      continue
+    }
+
+    if (/^\*?Thông tin chỉ mang tính tham khảo/i.test(line)) {
+      result.disclaimer = line.replace(/^\*+|\*+$/g, '').trim()
+      continue
+    }
+
+    if (line.startsWith('### ')) {
+      const heading = line.slice(4).trim().toLowerCase()
+      if (heading.includes('tóm tắt') || heading.includes('điểm chính')) {
+        section = 'summary'
+      } else if (heading.includes('chi tiết') || heading.includes('căn cứ')) {
+        section = 'details'
+      } else if (heading.includes('làm rõ') || heading.includes('bổ sung')) {
+        section = 'clarifying'
+      } else if (heading.includes('quan tâm') || heading.includes('gợi ý') || heading.includes('liên quan')) {
+        section = 'followups'
+      } else {
+        section = 'details'
+      }
+      continue
+    }
+
+    const isBullet = /^[-*•]\s+|^\d+\.\s+/.test(line)
+    const cleanBullet = line.replace(/^[-*•]\s+/, '').replace(/^\d+\.\s+/, '').trim()
+    if (section === 'summary') {
+      result.summary.push(line)
+    } else if (section === 'clarifying') {
+      if (cleanBullet && (isBullet || cleanBullet.endsWith('?'))) {
+        result.clarifying.push(cleanBullet)
+      }
+    } else if (section === 'followups') {
+      if (cleanBullet && (isBullet || cleanBullet.endsWith('?')) && cleanBullet.length >= 8) {
+        result.followups.push(cleanBullet)
+      }
+    } else {
+      result.details.push(line)
+    }
+  }
+
+  return result
+}
+
+function FormattedAnswer({
+  text,
+  matchTerms = [],
+  onSelectFollowup,
+  onSelectClarifying,
+}: {
+  text: string
+  matchTerms?: string[]
+  onSelectFollowup?: (q: string) => void
+  onSelectClarifying?: (prompt: string) => void
+}) {
+  const parsed = parseStructuredAnswer(text)
+  const hasStructured =
+    parsed.summary.length > 0 || parsed.clarifying.length > 0 || parsed.followups.length > 0
+
+  const renderLines = (lines: string[]) => (
+    <div className="space-y-2.5 text-[15.5px] leading-[1.7] text-slate-800">
+      {lines.map((line, i) => {
         if (line.startsWith('- ') || line.startsWith('* ')) {
           return (
-            <div key={i} className="flex items-start gap-2.5 pl-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 mt-2 shrink-0" />
+            <div key={i} className="flex items-start gap-2.5 pl-0.5">
+              <span className="w-2 h-2 rounded-full bg-blue-600 mt-2.5 shrink-0" />
               <div className="flex-1">
                 <RenderRichInline text={line.slice(2)} highlightTerms={matchTerms} />
               </div>
             </div>
           )
         }
-
-        if (line.startsWith('> ')) {
-          return (
-            <div
-              key={i}
-              className="mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900"
-            >
-              {line.slice(2)}
-            </div>
-          )
-        }
-
         return (
           <p key={i}>
             <RenderRichInline text={line} highlightTerms={matchTerms} />
           </p>
         )
       })}
+    </div>
+  )
+
+  return (
+    <div className="space-y-5">
+      {/* 0. Cảnh báo hiệu lực (nếu có) */}
+      {parsed.warnings.length > 0 && (
+        <div className="space-y-1.5">
+          {parsed.warnings.map((w, idx) => (
+            <div
+              key={idx}
+              className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[13.5px] text-amber-900 leading-relaxed"
+            >
+              {w}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 1. Tóm tắt nhanh — Nổi bật nhất, đọc 3 giây hiểu ngay ý chính */}
+      {parsed.summary.length > 0 && (
+        <div className="rounded-xl bg-blue-50/80 border border-blue-200/80 border-l-4 border-l-blue-600 px-5 py-4">
+          <div className="flex items-center gap-2 text-[13px] font-bold uppercase tracking-wide text-blue-900 mb-2">
+            <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+            Kết luận chính
+          </div>
+          <div className="space-y-2 text-[16.5px] leading-[1.7] text-slate-900">
+            {parsed.summary.map((line, idx) => {
+              const cleaned = line.replace(/^[-*]\s+/, '')
+              return (
+                <p key={idx}>
+                  <RenderRichInline text={cleaned} highlightTerms={matchTerms} />
+                </p>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 2. Chi tiết theo quy định */}
+      {parsed.details.length > 0 && (
+        <div>
+          {hasStructured && (
+            <div className="text-[13px] font-bold uppercase tracking-wide text-slate-500 mb-2.5">
+              Chi tiết căn cứ áp dụng
+            </div>
+          )}
+          {renderLines(parsed.details)}
+        </div>
+      )}
+
+      {/* 3. Câu hỏi làm rõ khi thiếu dữ kiện */}
+      {parsed.clarifying.length > 0 && (
+        <div className="rounded-xl bg-amber-50/75 border border-amber-200/90 px-4 py-3.5">
+          <div className="flex items-center gap-2 text-[13.5px] font-bold text-amber-950 mb-2">
+            <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            Để tư vấn chính xác hơn, bạn cho biết thêm:
+          </div>
+          <div className="space-y-2">
+            {parsed.clarifying.map((cq, idx) => (
+              <div key={idx} className="flex items-start justify-between gap-2 text-[14.5px] leading-relaxed text-amber-950/90">
+                <div className="flex items-start gap-2">
+                  <span className="text-amber-600 font-bold">•</span>
+                  <span>
+                    <RenderRichInline text={cq} />
+                  </span>
+                </div>
+                {onSelectClarifying && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectClarifying(cq)}
+                    className="shrink-0 text-xs font-semibold text-amber-800 hover:text-amber-950 bg-amber-200/70 hover:bg-amber-200 px-2.5 py-1 rounded-md transition"
+                  >
+                    Bổ sung
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4. Gợi ý câu hỏi liên quan cùng lĩnh vực (bấm hỏi tiếp ngay) */}
+      {parsed.followups.length > 0 && (
+        <div className="pt-3 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-slate-600 mb-2.5">
+            <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+            Có thể bạn cũng quan tâm
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {parsed.followups.slice(0, 3).map((fq, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => onSelectFollowup?.(fq)}
+                className="group inline-flex items-center gap-1.5 text-left px-3.5 py-2 rounded-xl bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200/80 text-[13.5px] font-medium text-indigo-950 transition"
+              >
+                <span>{fq}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-indigo-500 group-hover:translate-x-0.5 transition shrink-0" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -204,7 +372,10 @@ export default function ChatPage() {
   const [selectedDocId, setSelectedDocId] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [viewer, setViewer] = useState<ViewerState | null>(null)
+  const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({})
+  const [expandedRelated, setExpandedRelated] = useState<Record<string, boolean>>({})
   const bottomRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   const reloadSessions = async () => {
     const list = await listChatSessions()
@@ -584,8 +755,8 @@ export default function ChatPage() {
         </header>
 
         {/* Scrollable Messages Viewport */}
-        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-          <div className="max-w-3xl mx-auto w-full flex flex-col min-h-full">
+        <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+          <div className="max-w-6xl mx-auto w-full flex flex-col min-h-full">
             {info && !info.has_data && (
               <div className="bg-white border border-blue-200 rounded-2xl p-6 text-center shadow-sm mb-6">
                 <BookOpen className="w-10 h-10 text-blue-600 mx-auto mb-2" />
@@ -639,7 +810,7 @@ export default function ChatPage() {
                     className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     {m.role === 'user' ? (
-                      <div className="max-w-[82%] rounded-2xl rounded-br-sm px-4 py-3 text-sm bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm leading-relaxed">
+                      <div className="max-w-[82%] rounded-2xl rounded-br-sm px-5 py-3.5 text-[15.5px] bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm leading-relaxed">
                         {m.text}
                       </div>
                     ) : (
@@ -679,128 +850,183 @@ export default function ChatPage() {
                         {/* Formatted Answer Body */}
                         <div className="p-5">
                           {m.text ? (
-                            <FormattedAnswer text={m.text} matchTerms={m.matchTerms} />
+                            <FormattedAnswer
+                              text={m.text}
+                              matchTerms={m.matchTerms}
+                              onSelectFollowup={(fq) => {
+                                if (!loading) sendQuestion(fq)
+                              }}
+                              onSelectClarifying={(cq) => {
+                                setInput(`Về ý "${cq.replace(/[?？]+$/, '')}": `)
+                                setTimeout(() => inputRef.current?.focus(), 50)
+                              }}
+                            />
                           ) : (
                             <div className="text-sm text-slate-400 animate-pulse">
-                              Đang tra cứu căn cứ pháp lý trong văn bản Quốc hội...
+                              Đang tra cứu căn cứ pháp lý và tổng hợp câu trả lời...
                             </div>
                           )}
 
-                          {/* Official National Assembly Source Cards */}
-                          {m.citations && m.citations.length > 0 && (
-                            <div className="mt-5 pt-4 border-t border-slate-200">
-                              <div className="flex items-center justify-between mb-3">
-                                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
-                                  <Landmark className="w-4 h-4 text-red-700" />
-                                  Nguồn văn bản do Quốc hội ban hành ({m.citations.length})
+                          {/* Compact Collapsible Legal Source Citations */}
+                          {m.citations && m.citations.length > 0 && (() => {
+                            const showAllCit = Boolean(expandedCitations[m.id])
+                            const visibleCitations = showAllCit ? m.citations : m.citations.slice(0, 2)
+                            const hiddenCount = m.citations.length - visibleCitations.length
+                            return (
+                              <div className="mt-5 pt-4 border-t border-slate-200">
+                                <div className="flex items-center justify-between mb-3">
+                                  <div className="flex items-center gap-2 text-[13.5px] font-bold uppercase tracking-wide text-slate-800">
+                                    <Landmark className="w-4 h-4 text-blue-700" />
+                                    Căn cứ pháp lý trích dẫn ({m.citations.length})
+                                  </div>
+                                  <span className="text-xs text-slate-500 hidden sm:inline">
+                                    Bấm để mở file PDF chính gốc & xem đoạn highlight
+                                  </span>
                                 </div>
-                                <span className="text-[11px] text-slate-400">
-                                  Ấn để mở file văn bản & highlight đa trang
-                                </span>
-                              </div>
 
-                              <div className="grid sm:grid-cols-2 gap-3">
-                                {m.citations.map((c, i) => (
-                                  <div
-                                    key={c.chunk_id}
-                                    className="group rounded-xl border border-slate-200 hover:border-amber-400 bg-slate-50/70 hover:bg-amber-50/40 p-3.5 transition flex flex-col justify-between gap-2.5"
-                                  >
-                                    <div>
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-red-100 text-red-800">
-                                          [{i + 1}] Quốc hội
-                                        </span>
-                                        {c.so_hieu && (
-                                          <span className="text-[11px] font-mono text-slate-500">{c.so_hieu}</span>
+                                <div className="grid sm:grid-cols-2 gap-3">
+                                  {visibleCitations.map((c, i) => (
+                                    <div
+                                      key={c.chunk_id}
+                                      className="group rounded-xl border border-slate-200 hover:border-blue-400 bg-slate-50/70 hover:bg-blue-50/30 p-4 transition flex flex-col justify-between gap-3"
+                                    >
+                                      <div>
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="inline-flex items-center gap-1 text-xs font-bold uppercase px-2.5 py-0.5 rounded bg-blue-100 text-blue-800">
+                                            [{i + 1}] {c.co_quan_ban_hanh || 'Pháp luật'}
+                                          </span>
+                                          {c.so_hieu && (
+                                            <span className="text-xs font-mono font-semibold text-slate-600">{c.so_hieu}</span>
+                                          )}
+                                        </div>
+                                        <div className="font-bold text-[14.5px] text-slate-900 mt-2 leading-snug line-clamp-2">
+                                          {c.citation}
+                                        </div>
+                                        <p className="text-[14px] text-slate-700 mt-1.5 line-clamp-2 leading-relaxed">
+                                          {c.key_excerpt || c.snippet}
+                                        </p>
+                                      </div>
+
+                                      <div className="flex items-center justify-between pt-2.5 border-t border-slate-200/70 gap-2">
+                                        <button
+                                          onClick={() => openOfficialDocument(m, c)}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 font-semibold text-[13px] transition shadow-sm"
+                                        >
+                                          <FileSearch className="w-4 h-4" />
+                                          Mở văn bản
+                                        </button>
+                                        {c.url && (
+                                          <a
+                                            href={c.url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline truncate max-w-[160px]"
+                                          >
+                                            {getSourceHostLabel(c.url)} <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                          </a>
                                         )}
                                       </div>
-                                      <div className="font-bold text-xs text-slate-900 mt-1.5">
-                                        {c.citation}
-                                      </div>
-                                      <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
-                                        {c.key_excerpt || c.snippet}
-                                      </p>
                                     </div>
+                                  ))}
+                                </div>
 
-                                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 gap-2">
-                                      <button
-                                        onClick={() => openOfficialDocument(m, c)}
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs transition shadow-sm"
-                                      >
-                                        <FileSearch className="w-3.5 h-3.5" />
-                                        Mở file & Highlight
-                                      </button>
-                                      <a
-                                        href={c.url}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline"
-                                      >
-                                        vbpl.vn <ExternalLink className="w-3 h-3" />
-                                      </a>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Văn bản hướng dẫn / sửa đổi / thay thế liên quan (Legal Graph) */}
-                          {m.relatedDocuments && m.relatedDocuments.length > 0 && (
-                            <div className="bg-slate-50/90 border border-slate-200 rounded-2xl p-4 shadow-sm">
-                              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700 mb-2.5">
-                                <BookOpen className="w-4 h-4 text-blue-600" />
-                                Văn bản hướng dẫn & sửa đổi liên quan ({m.relatedDocuments.length})
-                              </div>
-                              <div className="space-y-2">
-                                {m.relatedDocuments.map((rel) => (
-                                  <div
-                                    key={`${rel.relation_id}-${rel.so_hieu}-${rel.direction}`}
-                                    className="flex items-start justify-between gap-3 rounded-xl bg-white border border-slate-200/80 px-3 py-2 text-xs"
+                                {m.citations.length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedCitations((prev) => ({ ...prev, [m.id]: !showAllCit }))
+                                    }
+                                    className="mt-3 inline-flex items-center gap-1 text-[13.5px] font-semibold text-blue-700 hover:text-blue-900"
                                   >
-                                    <div className="min-w-0">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span
-                                          className={`px-2 py-0.5 rounded font-semibold text-[10px] uppercase ${
-                                            rel.relation_type === 'replaces'
-                                              ? 'bg-red-100 text-red-700'
-                                              : rel.relation_type === 'amends'
-                                                ? 'bg-amber-100 text-amber-800'
-                                                : 'bg-blue-100 text-blue-700'
-                                          }`}
-                                        >
-                                          {rel.relation_label}
-                                        </span>
-                                        <span className="font-mono text-[11px] font-semibold text-slate-700">
-                                          {rel.so_hieu}
-                                        </span>
-                                      </div>
-                                      <div className="font-medium text-slate-900 mt-1">{rel.ten}</div>
-                                      {rel.note && (
-                                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                                          {rel.note}
-                                        </p>
-                                      )}
-                                    </div>
-                                    {rel.is_in_database && rel.document_id && (
-                                      <button
-                                        onClick={() =>
-                                          setViewer({
-                                            documentId: rel.document_id as number,
-                                            articles: [],
-                                            query: m.question || '',
-                                          })
-                                        }
-                                        className="shrink-0 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-blue-700 font-medium text-[11px] transition"
-                                      >
-                                        Xem văn bản
-                                      </button>
+                                    {showAllCit ? (
+                                      <>
+                                        Thu gọn nguồn trích dẫn <ChevronUp className="w-3.5 h-3.5" />
+                                      </>
+                                    ) : (
+                                      <>
+                                        Xem thêm {hiddenCount} căn cứ pháp lý khác <ChevronDown className="w-3.5 h-3.5" />
+                                      </>
                                     )}
-                                  </div>
-                                ))}
+                                  </button>
+                                )}
                               </div>
-                            </div>
-                          )}
+                            )
+                          })()}
+
+                          {/* Văn bản hướng dẫn / sửa đổi liên quan (Legal Graph — thu gọn mặc định cho gọn mắt) */}
+                          {m.relatedDocuments && m.relatedDocuments.length > 0 && (() => {
+                            const showRel = Boolean(expandedRelated[m.id])
+                            return (
+                              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRelated((prev) => ({ ...prev, [m.id]: !showRel }))
+                                  }
+                                  className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-700 hover:bg-slate-100/80 transition"
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                                    Văn bản hướng dẫn & sửa đổi liên quan ({m.relatedDocuments.length})
+                                  </span>
+                                  {showRel ? (
+                                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                                  ) : (
+                                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                                  )}
+                                </button>
+                                {showRel && (
+                                  <div className="px-3.5 pb-3 pt-1 space-y-2 border-t border-slate-200/70">
+                                    {m.relatedDocuments.map((rel) => (
+                                      <div
+                                        key={`${rel.relation_id}-${rel.so_hieu}-${rel.direction}`}
+                                        className="flex items-start justify-between gap-3 rounded-lg bg-white border border-slate-200/80 px-3 py-2 text-xs"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span
+                                              className={`px-2 py-0.5 rounded font-semibold text-[10px] uppercase ${
+                                                rel.relation_type === 'replaces'
+                                                  ? 'bg-red-100 text-red-700'
+                                                  : rel.relation_type === 'amends'
+                                                    ? 'bg-amber-100 text-amber-800'
+                                                    : 'bg-blue-100 text-blue-700'
+                                              }`}
+                                            >
+                                              {rel.relation_label}
+                                            </span>
+                                            <span className="font-mono text-[11px] font-semibold text-slate-700">
+                                              {rel.so_hieu}
+                                            </span>
+                                          </div>
+                                          <div className="font-medium text-slate-900 mt-1">{rel.ten}</div>
+                                          {rel.note && (
+                                            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                                              {rel.note}
+                                            </p>
+                                          )}
+                                        </div>
+                                        {rel.is_in_database && rel.document_id && (
+                                          <button
+                                            onClick={() =>
+                                              setViewer({
+                                                documentId: rel.document_id as number,
+                                                articles: [],
+                                                query: m.question || '',
+                                              })
+                                            }
+                                            className="shrink-0 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-blue-700 font-medium text-[11px] transition"
+                                          >
+                                            Xem văn bản
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
                       </div>
                     )}
@@ -813,32 +1039,33 @@ export default function ChatPage() {
         </main>
 
         {/* Pinned Bottom Composer */}
-        <footer className="shrink-0 bg-white border-t border-slate-200 px-4 sm:px-6 pt-3 pb-2.5">
+        <footer className="shrink-0 bg-white border-t border-slate-200 px-4 sm:px-8 pt-3 pb-2.5">
           <form
             onSubmit={(e) => {
               e.preventDefault()
               sendQuestion(input)
             }}
-            className="max-w-3xl mx-auto flex items-center gap-2 rounded-2xl border border-slate-300 bg-white p-1.5 pl-4 shadow-sm focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 transition"
+            className="max-w-6xl mx-auto flex items-center gap-2 rounded-2xl border border-slate-300 bg-white p-2 pl-4 shadow-sm focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 transition"
           >
             <input
+              ref={inputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Nhập câu hỏi pháp luật (vd: Bị đuổi việc không báo trước thì xử lý sao?)..."
-              className="flex-1 py-2 text-sm bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className="flex-1 py-2 text-[15.5px] bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
               disabled={loading}
             />
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              className="px-4 py-2 rounded-xl bg-blue-600 text-white font-medium text-sm hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5 transition shadow-sm shrink-0"
+              className="px-5 py-2.5 rounded-xl bg-blue-600 text-white font-medium text-[15px] hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5 transition shadow-sm shrink-0"
             >
               <Send className="w-4 h-4" />
               Gửi
             </button>
           </form>
-          <p className="max-w-3xl mx-auto mt-1.5 text-center text-[11px] text-slate-400 flex items-center justify-center gap-1">
+          <p className="max-w-5xl mx-auto mt-1.5 text-center text-xs text-slate-400 flex items-center justify-center gap-1">
             <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
             Thông tin chỉ mang tính tham khảo, không thay thế tư vấn pháp lý chuyên nghiệp.
           </p>
