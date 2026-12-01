@@ -128,6 +128,7 @@ class SemanticRetrievalPipeline:
         document_id: Optional[int] = None,
         linh_vuc: Optional[str] = None,
         top_k: Optional[int] = None,
+        as_of_date: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Chạy full retrieval pipeline và trả về hits + metadata phân tích + timings_ms."""
         timings: Dict[str, float] = {
@@ -290,29 +291,34 @@ class SemanticRetrievalPipeline:
         else:
             hits = candidates[:final_k]
 
-        # 4. Legal Post-Processing (hiệu lực, mở rộng Điều cha, cảnh báo)
+        # 4. Legal Post-Processing (hiệu lực, mốc thời gian, mở rộng Điều cha, Legal Graph)
         warnings: List[str] = []
+        related_documents: List[Dict[str, Any]] = []
         if self.use_legal_rules and hits:
             t3 = time.perf_counter()
             pp = self._get_legal_postprocessor()
             if pp is not None:
-                hits, warnings = pp.process(db, hits)
+                hits, warnings, related_documents = pp.process_with_relations(
+                    db, hits, as_of_date=as_of_date
+                )
             timings["postprocess_ms"] = round((time.perf_counter() - t3) * 1000.0, 2)
 
         timings["total_retrieval_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
         logger.info(
-            "Retrieval done | rewrite=%.1fms search=%.1fms rerank=%.1fms post=%.1fms total=%.1fms hits=%d",
+            "Retrieval done | rewrite=%.1fms search=%.1fms rerank=%.1fms post=%.1fms total=%.1fms hits=%d related=%d",
             timings["rewrite_ms"],
             timings["search_ms"],
             timings["rerank_ms"],
             timings["postprocess_ms"],
             timings["total_retrieval_ms"],
             len(hits),
+            len(related_documents),
         )
         return {
             "hits": hits,
             "query_info": qu_info,
             "warnings": warnings,
+            "related_documents": related_documents,
             "timings_ms": timings,
         }
 

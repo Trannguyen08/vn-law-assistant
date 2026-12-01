@@ -45,10 +45,13 @@ def resolve_catalog_item(
         results = src.search(q, limit=5)
         if results:
             best = results[0]
-            # Ưu tiên kết quả khớp số hiệu nếu có
+            # Ưu tiên kết quả khớp chính xác số hiệu nếu có
             if item.so_hieu:
+                from app.services.legal_graph_service import normalize_so_hieu
+
+                target_sh = normalize_so_hieu(item.so_hieu)
                 for r in results:
-                    if r.so_hieu and item.so_hieu.lower() in r.so_hieu.lower():
+                    if r.so_hieu and normalize_so_hieu(r.so_hieu) == target_sh:
                         best = r
                         break
             item.url = best.url
@@ -88,7 +91,9 @@ def save_processed_document(
     if existing and not overwrite and existing.content_hash == content_hash and detail_mode == "full":
         return existing
 
-    clean_text = clean_legal_text(raw_text) if do_clean else (raw_text or "")
+    raw_text = (raw_text or "").replace("\x00", "")
+    clean_text = clean_legal_text(raw_text) if do_clean else raw_text
+    clean_text = (clean_text or "").replace("\x00", "")
     all_nodes = parse_legal_structure(clean_text)
     scoped_nodes, scope_desc = filter_nodes_by_scope(
         all_nodes,
@@ -207,6 +212,15 @@ def save_processed_document(
     if do_index:
         build_structured_chunks_for_document(db, doc)
 
+    # Tự động trích xuất Legal Graph cho văn bản vừa xử lý (chỉ extract, link toàn cục chạy ở cuối Job/Rebuild)
+    try:
+        from app.services.legal_graph_service import extract_relations_from_document
+
+        extract_relations_from_document(db, doc)
+        db.commit()
+    except Exception:
+        db.rollback()
+
     return doc
 
 
@@ -234,16 +248,68 @@ def crawl_and_process_catalog_item(
     if not url:
         raise ValueError(f"Không tìm thấy URL cho '{item.ten}' trên nguồn {source_name}")
 
-    # Chọn nguồn phù hợp với URL nếu URL đã có sẵn
+    # Chọn nguồn phù hợp: nếu người dùng chỉ định chinhphu nhưng URL catalog là vbpl.vn cũ -> ưu tiên kéo thẳng Công báo API
     effective_source = source_name
     if "chinhphu.vn" in url:
         effective_source = "chinhphu"
-    elif "vbpl.vn" in url:
+    elif "vbpl.vn" in url and source_name != "chinhphu":
         effective_source = "vbpl"
 
-    src = get_source(effective_source, rps=rps)
-    raw_doc = src.fetch_document(url, use_cache=not overwrite)
-    parsed = src.parse(raw_doc)
+    raw_doc = None
+    parsed = None
+    if effective_source == "chinhphu" and "vbpl.vn" in url and (item.so_hieu or item.ten):
+        from app.crawlers.sources.chinhphu import ChinhPhuSource
+        import hashlib
+
+        cb_src = ChinhPhuSource(rps=rps)
+        cb_text = cb_src._fetch_text_from_congbao_api(item.so_hieu) if item.so_hieu else ""
+        if len((cb_text or "").strip()) >= 150:
+            h = hashlib.sha256(cb_text.encode("utf-8")).hexdigest()
+            raw_doc = type("FallbackRaw", (), {"content_hash": h, "raw_path": None})()
+            parsed = {
+                "metadata": {
+                    "so_hieu": item.so_hieu,
+                    "ten": item.ten,
+                    "loai_van_ban": item.loai_van_ban or "Luật",
+                    "co_quan_ban_hanh": "Quốc hội" if item.loai_van_ban in ("Luật", "Bộ luật", "Hiến pháp") else "Chính phủ",
+                    "nam": item.nam,
+                    "tinh_trang_hieu_luc": "Còn hiệu lực",
+                },
+                "raw_text": cb_text,
+            }
+
+    if parsed is None:
+        src = get_source(effective_source, rps=rps)
+        try:
+            raw_doc = src.fetch_document(url, use_cache=not overwrite)
+            parsed = src.parse(raw_doc)
+        except Exception as primary_exc:
+            # Nếu vbpl.vn bị chặn WAF 403 (hoặc lỗi mạng) -> tự động fallback sang API Công báo Chính phủ (100% có dấu)
+            if effective_source == "vbpl" and (item.so_hieu or item.ten):
+                from app.crawlers.sources.chinhphu import ChinhPhuSource
+                import hashlib
+
+                cb_src = ChinhPhuSource(rps=rps)
+                cb_text = cb_src._fetch_text_from_congbao_api(item.so_hieu) if item.so_hieu else ""
+                if len((cb_text or "").strip()) >= 150:
+                    effective_source = "chinhphu"
+                    h = hashlib.sha256(cb_text.encode("utf-8")).hexdigest()
+                    raw_doc = type("FallbackRaw", (), {"content_hash": h, "raw_path": None})()
+                    parsed = {
+                        "metadata": {
+                            "so_hieu": item.so_hieu,
+                            "ten": item.ten,
+                            "loai_van_ban": item.loai_van_ban or "Luật",
+                            "co_quan_ban_hanh": "Quốc hội" if item.loai_van_ban in ("Luật", "Bộ luật", "Hiến pháp") else "Chính phủ",
+                            "nam": item.nam,
+                            "tinh_trang_hieu_luc": "Còn hiệu lực",
+                        },
+                        "raw_text": cb_text,
+                    }
+                else:
+                    raise primary_exc
+            else:
+                raise primary_exc
 
     meta = dict(parsed.get("metadata") or {})
     # Bổ sung metadata từ catalog nếu nguồn thiếu

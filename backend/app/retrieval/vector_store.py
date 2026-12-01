@@ -164,12 +164,15 @@ class FaissVectorStore:
         }
 
     def rebuild_from_db(self, db: Session) -> Dict[str, Any]:
-        """Tạo lại toàn bộ FAISS index và metadata JSON từ bảng chunks (idempotent)."""
+        """Tạo lại toàn bộ FAISS index và metadata JSON từ bảng chunks (idempotent, không kéo full-text lớn)."""
+        from sqlalchemy.orm import defer
+
         rows = (
             db.query(Chunk, Document)
             .join(Document, Chunk.document_id == Document.id)
+            .options(defer(Document.raw_text), defer(Document.clean_text))
             .order_by(Chunk.id.asc())
-            .all()
+            .yield_per(2000)
         )
         items: List[Dict[str, Any]] = []
         embed_texts: List[str] = []
@@ -202,10 +205,13 @@ class FaissVectorStore:
             stats["encoded_chunks"] = stats["total_vectors"]
             return stats
 
-        # Lấy toàn bộ chunks mới từ DB cho target_ids
+        # Lấy toàn bộ chunks mới từ DB cho target_ids (không kéo raw_text/clean_text)
+        from sqlalchemy.orm import defer
+
         rows = (
             db.query(Chunk, Document)
             .join(Document, Chunk.document_id == Document.id)
+            .options(defer(Document.raw_text), defer(Document.clean_text))
             .filter(Chunk.document_id.in_(list(target_ids)))
             .order_by(Chunk.id.asc())
             .all()

@@ -124,6 +124,7 @@ def retrieve_citations_with_meta(
     document_id: Optional[int] = None,
     linh_vuc: Optional[str] = None,
     top_k: int = 5,
+    as_of_date: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Truy xuất các đoạn luật liên quan theo cấu hình `semantic` hoặc `legacy` (giữ code cũ để rollback)."""
     rcfg = get_retrieval_config()
@@ -142,12 +143,14 @@ def retrieve_citations_with_meta(
                 document_id=document_id,
                 linh_vuc=linh_vuc,
                 top_k=top_k,
+                as_of_date=as_of_date,
             )
             citations = _format_hits_to_citations(res["hits"], keywords)
             return citations, {
                 "retrieval_mode": "semantic",
                 "query_info": res.get("query_info") or {},
                 "warnings": res.get("warnings") or [],
+                "related_documents": res.get("related_documents") or [],
                 "timings_ms": res.get("timings_ms") or {},
             }
         except Exception as exc:
@@ -163,10 +166,20 @@ def retrieve_citations_with_meta(
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     citations = _format_hits_to_citations(hits, keywords)
+    related_docs: List[Dict[str, Any]] = []
+    if citations:
+        try:
+            from app.services.legal_graph_service import get_related_documents_for_ids
+
+            doc_ids = list({int(c["document_id"]) for c in citations if c.get("document_id") is not None})
+            related_docs = get_related_documents_for_ids(db, doc_ids)
+        except Exception:
+            related_docs = []
     return citations, {
         "retrieval_mode": "legacy",
         "query_info": {"original_question": question},
         "warnings": [],
+        "related_documents": related_docs,
         "timings_ms": {"search_ms": elapsed_ms, "total_retrieval_ms": elapsed_ms},
     }
 
@@ -396,7 +409,11 @@ GROUNDED_SYSTEM_PROMPT = (
 )
 
 
-def _build_llm_context(citations: List[Dict[str, Any]], warnings: List[str]) -> str:
+def _build_llm_context(
+    citations: List[Dict[str, Any]],
+    warnings: List[str],
+    related_documents: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     context_blocks = []
     for idx, c in enumerate(citations, start=1):
         status = c.get("tinh_trang_hieu_luc") or "Còn hiệu lực"
@@ -408,6 +425,14 @@ def _build_llm_context(citations: List[Dict[str, Any]], warnings: List[str]) -> 
         if c.get("parent_article_content") and c["parent_article_content"] != body:
             body = f"{body}\n\n[Ngữ cảnh Điều cha liên quan]:\n{c['parent_article_content']}"
         context_blocks.append(f"{header}\n{body}")
+    if related_documents:
+        rel_lines = []
+        for r in related_documents[:5]:
+            note_part = f" — {r['note']}" if r.get("note") else ""
+            rel_lines.append(
+                f"- {r['relation_label']}: {r['ten']} ({r['so_hieu']}){note_part}"
+            )
+        context_blocks.append("[VĂN BẢN HƯỚNG DẪN / SỬA ĐỔI LIÊN QUAN (LEGAL GRAPH)]\n" + "\n".join(rel_lines))
     text = "\n\n---\n\n".join(context_blocks)
     if warnings:
         text = "CẢNH BÁO HIỆU LỰC:\n" + "\n".join(f"- {w}" for w in warnings) + "\n\n" + text
@@ -477,16 +502,17 @@ def stream_rag_answer(
     document_id: Optional[int] = None,
     linh_vuc: Optional[str] = None,
     top_k: int = 5,
+    as_of_date: Optional[str] = None,
 ) -> Generator[str, None, None]:
     """
     Generator phát sự kiện SSE (Server-Sent Events):
-    - event: meta -> danh sách trích dẫn + key_badges + match_terms + warnings + timings_ms
+    - event: meta -> danh sách trích dẫn + related_documents + key_badges + match_terms + warnings + timings_ms
     - event: token -> từng đoạn văn bản câu trả lời
     - event: done -> kết thúc
     """
     total_chunks = db.query(Chunk).count()
     if total_chunks == 0:
-        yield f"data: {json.dumps({'type': 'meta', 'citations': [], 'has_data': False, 'key_badges': [], 'match_terms': []}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'meta', 'citations': [], 'related_documents': [], 'has_data': False, 'key_badges': [], 'match_terms': []}, ensure_ascii=False)}\n\n"
         msg = "Hiện chưa có dữ liệu văn bản pháp luật nào được lập chỉ mục. Vui lòng vào Trang Quản trị để crawl hoặc nạp dữ liệu mẫu."
         yield f"data: {json.dumps({'type': 'token', 'text': msg}, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
@@ -500,9 +526,11 @@ def stream_rag_answer(
         document_id=document_id,
         linh_vuc=linh_vuc,
         top_k=top_k,
+        as_of_date=as_of_date,
     )
     key_badges = _extract_key_badges(citations, keywords)
     warnings = r_meta.get("warnings") or []
+    related_documents = r_meta.get("related_documents") or []
     timings = dict(r_meta.get("timings_ms") or {})
 
     has_gemini = bool(os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip())
@@ -511,6 +539,7 @@ def stream_rag_answer(
     meta_payload = {
         "type": "meta",
         "citations": citations,
+        "related_documents": related_documents,
         "has_data": True,
         "mode": active_mode,
         "retrieval_mode": r_meta.get("retrieval_mode", "legacy"),
@@ -528,7 +557,7 @@ def stream_rag_answer(
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
         return
 
-    context_text = _build_llm_context(citations, warnings)
+    context_text = _build_llm_context(citations, warnings, related_documents)
 
     # 1. Ưu tiên Gemini API streaming thực (giảm TTFT xuống ~2-3s)
     if has_gemini and settings.app_env != "test":

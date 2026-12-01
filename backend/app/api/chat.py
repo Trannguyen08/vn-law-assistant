@@ -47,8 +47,12 @@ SAMPLE_QUESTIONS = [
 @router.get("/info")
 def chat_info(db: Session = Depends(get_db)):
     """Thông tin trạng thái dữ liệu, bộ lọc luật/lĩnh vực và câu hỏi gợi ý."""
-    docs = db.query(Document).order_by(Document.ten.asc()).all()
-    total_chunks = db.query(Chunk).count()
+    docs = (
+        db.query(Document.id, Document.ten, Document.so_hieu, Document.linh_vuc)
+        .order_by(Document.ten.asc())
+        .all()
+    )
+    total_chunks = int(db.query(func.count(Chunk.id)).scalar() or 0)
     domains = sorted({d.linh_vuc for d in docs if d.linh_vuc})
     return {
         "has_data": total_chunks > 0,
@@ -246,6 +250,7 @@ def ask_legal_question(
             document_id=payload.document_id,
             linh_vuc=payload.linh_vuc,
             top_k=payload.top_k,
+            as_of_date=payload.as_of_date,
         ):
             if active_session is not None and raw_chunk.startswith("data: "):
                 try:

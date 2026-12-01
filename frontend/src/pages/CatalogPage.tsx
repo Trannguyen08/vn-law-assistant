@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ExternalLink, Globe, PlayCircle, Plus, Search, Trash2, X } from 'lucide-react'
+import { CheckSquare, ExternalLink, Globe, PlayCircle, Plus, Search, Square, Trash2, X } from 'lucide-react'
 import { apiFetch } from '../api/client'
+import Pagination from '../components/Pagination'
+
+const PAGE_SIZE = 10
 
 interface CatalogItem {
   id: number
@@ -36,8 +39,10 @@ export default function CatalogPage() {
   const [items, setItems] = useState<CatalogItem[]>([])
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
+  const [filterDocType, setFilterDocType] = useState('')
   const [filterDomain, setFilterDomain] = useState('')
   const [filterStatus, setFilterStatus] = useState('')
+  const [page, setPage] = useState(1)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showAdd, setShowAdd] = useState(false)
   const [newItem, setNewItem] = useState({
@@ -68,6 +73,11 @@ export default function CatalogPage() {
     load()
   }, [])
 
+  const docTypes = useMemo(
+    () => Array.from(new Set(items.map((i) => i.loai_van_ban).filter(Boolean) as string[])).sort(),
+    [items],
+  )
+
   const domains = useMemo(
     () => Array.from(new Set(items.map((i) => i.linh_vuc).filter(Boolean) as string[])).sort(),
     [items],
@@ -83,21 +93,36 @@ export default function CatalogPage() {
           (it.tu_khoa || '').toLowerCase().includes(low)
         if (!hit) return false
       }
+      if (filterDocType && it.loai_van_ban !== filterDocType) return false
       if (filterDomain && it.linh_vuc !== filterDomain) return false
       if (filterStatus && it.trang_thai !== filterStatus) return false
       return true
     })
-  }, [items, q, filterDomain, filterStatus])
+  }, [items, q, filterDocType, filterDomain, filterStatus])
+
+  useEffect(() => {
+    setPage(1)
+  }, [q, filterDocType, filterDomain, filterStatus])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const currentPage = Math.min(page, totalPages)
+  const paginatedItems = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE
+    return filtered.slice(start, start + PAGE_SIZE)
+  }, [filtered, currentPage])
+
+  const pageIds = useMemo(() => paginatedItems.map((i) => i.id), [paginatedItems])
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
-  const toggleSelectAll = () => {
-    if (selectedIds.length === filtered.length) {
-      setSelectedIds([])
+  const toggleSelectPage = () => {
+    if (allOnPageSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)))
     } else {
-      setSelectedIds(filtered.map((i) => i.id))
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])))
     }
   }
 
@@ -128,9 +153,35 @@ export default function CatalogPage() {
     load()
   }
 
+  const filteredIds = useMemo(() => filtered.map((i) => i.id), [filtered])
+  const allFilteredSelected =
+    filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id))
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !filteredIds.includes(id)))
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...filteredIds])))
+    }
+  }
+
+  const clearSelection = () => setSelectedIds([])
+
   const goCreateJob = () => {
-    const query = selectedIds.length > 0 ? `?ids=${selectedIds.join(',')}` : ''
-    navigate(`/admin/create-job${query}`)
+    if (selectedIds.length === 0) {
+      navigate('/admin/create-job')
+      return
+    }
+    const selectedSet = new Set(selectedIds)
+    const selectedItems = items.filter((it) => selectedSet.has(it.id))
+    const chinhphuCount = selectedItems.filter(
+      (it) => it.nguon === 'chinhphu' || (it.url || '').includes('chinhphu.vn'),
+    ).length
+    const defaultSource = chinhphuCount >= selectedItems.length / 2 ? 'chinhphu' : 'vbpl'
+    const query = selectedIds.length <= 50 ? `?ids=${selectedIds.join(',')}` : ''
+    navigate(`/admin/create-job${query}`, {
+      state: { selectedIds, defaultSource },
+    })
   }
 
   const triggerResolveSelected = async () => {
@@ -157,6 +208,22 @@ export default function CatalogPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            onClick={toggleSelectAllFiltered}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-sm font-medium hover:bg-indigo-100 disabled:opacity-40"
+          >
+            {allFilteredSelected ? <Square className="w-4 h-4" /> : <CheckSquare className="w-4 h-4" />}
+            {allFilteredSelected ? `Bỏ chọn tất cả (${filtered.length})` : `Chọn tất cả (${filtered.length})`}
+          </button>
+          {selectedIds.length > 0 && !allFilteredSelected && (
+            <button
+              onClick={clearSelection}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-600 text-sm hover:bg-slate-50"
+            >
+              Bỏ chọn ({selectedIds.length})
+            </button>
+          )}
           <button
             onClick={() => setShowAdd(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50"
@@ -192,6 +259,16 @@ export default function CatalogPage() {
           />
         </div>
         <select
+          value={filterDocType}
+          onChange={(e) => setFilterDocType(e.target.value)}
+          className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+        >
+          <option value="">Tất cả loại văn bản</option>
+          {docTypes.map((t) => (
+            <option key={t} value={t}>{t}</option>
+          ))}
+        </select>
+        <select
           value={filterDomain}
           onChange={(e) => setFilterDomain(e.target.value)}
           className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
@@ -223,8 +300,9 @@ export default function CatalogPage() {
                 <th className="p-3 w-10">
                   <input
                     type="checkbox"
-                    checked={filtered.length > 0 && selectedIds.length === filtered.length}
-                    onChange={toggleSelectAll}
+                    checked={allOnPageSelected}
+                    onChange={toggleSelectPage}
+                    title="Chọn tất cả mục trên trang hiện tại"
                   />
                 </th>
                 <th className="p-3 text-left">Tên văn bản</th>
@@ -241,7 +319,7 @@ export default function CatalogPage() {
               ) : filtered.length === 0 ? (
                 <tr><td colSpan={7} className="p-8 text-center text-slate-400">Không có mục nào khớp bộ lọc.</td></tr>
               ) : (
-                filtered.map((item) => (
+                paginatedItems.map((item) => (
                   <tr key={item.id} className="hover:bg-slate-50">
                     <td className="p-3">
                       <input
@@ -251,7 +329,14 @@ export default function CatalogPage() {
                       />
                     </td>
                     <td className="p-3">
-                      <div className="font-medium text-slate-900">{item.ten}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-slate-900">{item.ten}</span>
+                        {item.loai_van_ban && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
+                            {item.loai_van_ban}
+                          </span>
+                        )}
+                      </div>
                       {item.url && (
                         <a
                           href={item.url}
@@ -297,6 +382,14 @@ export default function CatalogPage() {
             </tbody>
           </table>
         </div>
+        {!loading && (
+          <Pagination
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            totalItems={filtered.length}
+            onPageChange={setPage}
+          />
+        )}
       </div>
 
       {/* Add Modal */}

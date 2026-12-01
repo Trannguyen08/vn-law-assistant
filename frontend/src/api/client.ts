@@ -59,3 +59,16 @@ export interface Citation {
   match_terms?: string[]
   score: number
 }
+
+export interface RelatedLegalDocument {
+  relation_id: number
+  document_id?: number | null
+  so_hieu: string
+  ten: string
+  relation_type: 'guides' | 'amends' | 'replaces' | 'references' | string
+  direction: 'incoming' | 'outgoing'
+  relation_label: string
+  anchor_so_hieu: string
+  note?: string | null
+  is_in_database: boolean
+}

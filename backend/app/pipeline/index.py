@@ -154,27 +154,38 @@ class LegalSearchIndex:
         return settings.index_dir / "chunks_index.json"
 
     def rebuild(self, db: Session) -> Dict[str, Any]:
-        """Tái xây dựng chỉ mục từ toàn bộ bảng chunks trong SQLite."""
+        """Tái xây dựng chỉ mục từ toàn bộ bảng chunks trong DB (không kéo raw_text/clean_text lớn tránh OOM)."""
+        from sqlalchemy.orm import defer
+
         rows = (
-            db.query(Chunk, Document)
+            db.query(
+                Chunk.id,
+                Chunk.document_id,
+                Chunk.citation,
+                Chunk.content,
+                Document.ten,
+                Document.so_hieu,
+                Document.linh_vuc,
+                Document.url,
+            )
             .join(Document, Chunk.document_id == Document.id)
-            .all()
+            .yield_per(2000)
         )
         items: List[Dict[str, Any]] = []
         corpus_tokens: List[List[str]] = []
 
-        for chunk, doc in rows:
-            searchable = f"{doc.ten} {doc.so_hieu or ''} {doc.linh_vuc or ''} {chunk.citation} {chunk.content}"
+        for cid, doc_id, citation, content, doc_ten, so_hieu, linh_vuc, url in rows:
+            searchable = f"{doc_ten} {so_hieu or ''} {linh_vuc or ''} {citation} {content}"
             tokens = _tokenize_vi(searchable)
             items.append({
-                "chunk_id": chunk.id,
-                "document_id": doc.id,
-                "document_name": doc.ten,
-                "so_hieu": doc.so_hieu,
-                "linh_vuc": doc.linh_vuc,
-                "citation": chunk.citation,
-                "url": doc.url,
-                "content": chunk.content,
+                "chunk_id": cid,
+                "document_id": doc_id,
+                "document_name": doc_ten,
+                "so_hieu": so_hieu,
+                "linh_vuc": linh_vuc,
+                "citation": citation,
+                "url": url,
+                "content": content,
             })
             corpus_tokens.append(tokens if tokens else ["empty"])
 

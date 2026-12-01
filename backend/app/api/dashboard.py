@@ -1,7 +1,7 @@
 """API Dashboard thống kê và Cài đặt hệ thống."""
 
-from collections import Counter
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.auth import verify_admin_token
@@ -16,19 +16,42 @@ router = APIRouter(prefix="/api", tags=["Dashboard & Settings"], dependencies=[D
 
 @router.get("/dashboard/summary")
 def dashboard_summary(check_sources: bool = False, db: Session = Depends(get_db)):
-    docs = db.query(Document).all()
-    total_docs = len(docs)
-    total_articles = db.query(LegalNode).filter(LegalNode.level == "dieu").count()
-    total_labels = db.query(Label).count()
-    total_chunks = db.query(Chunk).count()
-    total_catalog = db.query(CatalogItem).count()
-    total_exports = db.query(ExportHistory).count()
+    total_docs = db.query(func.count(Document.id)).scalar() or 0
+    avg_quality_raw = db.query(func.avg(Document.quality_score)).scalar()
+    avg_quality = round(float(avg_quality_raw or 0.0), 1) if total_docs else 0.0
 
-    by_domain = Counter((d.linh_vuc or "Khác") for d in docs)
-    by_type = Counter((d.loai_van_ban or "Khác") for d in docs)
-    by_year = Counter(str(d.nam) for d in docs if d.nam)
+    total_articles = db.query(func.count(LegalNode.id)).filter(LegalNode.level == "dieu").scalar() or 0
+    total_labels = db.query(func.count(Label.id)).scalar() or 0
+    total_chunks = db.query(func.count(Chunk.id)).scalar() or 0
+    total_catalog = db.query(func.count(CatalogItem.id)).scalar() or 0
+    total_exports = db.query(func.count(ExportHistory.id)).scalar() or 0
 
-    catalog_status = Counter(row[0] for row in db.query(CatalogItem.trang_thai).all())
+    domain_rows = (
+        db.query(func.coalesce(Document.linh_vuc, "Khác"), func.count(Document.id))
+        .group_by(func.coalesce(Document.linh_vuc, "Khác"))
+        .order_by(func.count(Document.id).desc())
+        .limit(12)
+        .all()
+    )
+    type_rows = (
+        db.query(func.coalesce(Document.loai_van_ban, "Khác"), func.count(Document.id))
+        .group_by(func.coalesce(Document.loai_van_ban, "Khác"))
+        .order_by(func.count(Document.id).desc())
+        .limit(8)
+        .all()
+    )
+    year_rows = (
+        db.query(Document.nam, func.count(Document.id))
+        .filter(Document.nam.isnot(None))
+        .group_by(Document.nam)
+        .order_by(Document.nam.asc())
+        .all()
+    )
+    catalog_status_rows = (
+        db.query(CatalogItem.trang_thai, func.count(CatalogItem.id))
+        .group_by(CatalogItem.trang_thai)
+        .all()
+    )
     recent_jobs = db.query(CrawlJob).order_by(CrawlJob.id.desc()).limit(6).all()
 
     sources_info = []
@@ -39,23 +62,21 @@ def dashboard_summary(check_sources: bool = False, db: Session = Depends(get_db)
             info = {**src_meta, "online": True}
         sources_info.append(info)
 
-    avg_quality = round(sum((d.quality_score or 0) for d in docs) / total_docs, 1) if total_docs else 0.0
-
     return {
         "totals": {
-            "documents": total_docs,
-            "articles": total_articles,
-            "labels": total_labels,
-            "chunks": total_chunks,
-            "catalog": total_catalog,
-            "exports": total_exports,
+            "documents": int(total_docs),
+            "articles": int(total_articles),
+            "labels": int(total_labels),
+            "chunks": int(total_chunks),
+            "catalog": int(total_catalog),
+            "exports": int(total_exports),
             "avg_quality": avg_quality,
         },
         "charts": {
-            "by_domain": [{"name": k, "value": v} for k, v in by_domain.most_common(12)],
-            "by_type": [{"name": k, "value": v} for k, v in by_type.most_common(8)],
-            "by_year": [{"name": k, "value": v} for k, v in sorted(by_year.items())],
-            "catalog_status": dict(catalog_status),
+            "by_domain": [{"name": k, "value": int(v)} for k, v in domain_rows],
+            "by_type": [{"name": k, "value": int(v)} for k, v in type_rows],
+            "by_year": [{"name": str(k), "value": int(v)} for k, v in year_rows],
+            "catalog_status": {k: int(v) for k, v in catalog_status_rows if k},
         },
         "recent_jobs": [
             {

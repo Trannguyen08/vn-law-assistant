@@ -182,6 +182,7 @@ class ChatRequest(BaseModel):
     session_id: Optional[int] = None
     document_id: Optional[int] = None
     linh_vuc: Optional[str] = None
+    as_of_date: Optional[str] = None
     top_k: int = 5
     stream: bool = True
 

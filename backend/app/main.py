@@ -6,11 +6,12 @@ import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, catalog, chat, dashboard, documents, exports, jobs
+from app.api import auth, catalog, chat, dashboard, documents, exports, jobs, legal_graph
 from app.core.config import settings
-from app.core.database import SessionLocal, init_db
+from app.core.database import SessionLocal, check_db_connection, init_db
 from app.core.logging import setup_logging
 from app.services.job_runner import job_manager
+from app.services.legal_graph_service import sync_sublaws_seed
 from app.services.seed_service import load_seed_catalog
 
 setup_logging()
@@ -41,10 +42,14 @@ def _warmup_semantic_retrieval() -> None:
 async def lifespan(_app: FastAPI):
     settings.ensure_dirs()
     init_db()
-    # Tự động nạp danh mục seed ~100 luật nếu bảng catalog đang trống
+    # Tự động nạp danh mục seed ~100 luật nếu bảng catalog đang trống & đồng bộ Legal Graph dưới luật
     db = SessionLocal()
     try:
         load_seed_catalog(db, force=False)
+        from app.models.db_models import DocumentRelation
+
+        if db.query(DocumentRelation).count() == 0:
+            sync_sublaws_seed(db)
     finally:
         db.close()
     job_manager.start()
@@ -76,14 +81,18 @@ app.include_router(documents.router)
 app.include_router(exports.router)
 app.include_router(chat.router)
 app.include_router(dashboard.router)
+app.include_router(legal_graph.public_router)
+app.include_router(legal_graph.router)
 
 
 @app.get("/api/health")
 def health_check():
-    """Kiểm tra trạng thái hoạt động của backend."""
+    """Kiểm tra trạng thái hoạt động của backend và cơ sở dữ liệu."""
     return {
         "status": "ok",
         "app": settings.app_name,
         "env": settings.app_env,
-        "db_path": str(settings.db_path),
+        "db_engine": "postgresql" if settings.is_postgres else "sqlite",
+        "db_url": settings.masked_database_url,
+        "db_connected": check_db_connection(),
     }
