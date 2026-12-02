@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  Calculator,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -18,6 +19,8 @@ import {
   Scale,
   Send,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react'
@@ -58,6 +61,30 @@ function GoogleIcon() {
   )
 }
 
+interface CalculationResult {
+  tool: string
+  title: string
+  legal_basis: string
+  primary_value: number
+  primary_display: string
+  summary: string
+  breakdown: { label: string; value: string }[]
+}
+
+interface ClarifyingItem {
+  question: string
+  quick_options: string[]
+}
+
+interface VerificationResult {
+  status: 'verified' | 'partial' | 'unverified'
+  label: string
+  grounding_score: number
+  verified_articles: string[]
+  unverified_articles: string[]
+  warnings: string[]
+}
+
 interface ChatMsg {
   id: string
   role: 'user' | 'assistant'
@@ -65,6 +92,9 @@ interface ChatMsg {
   question?: string
   citations?: Citation[]
   relatedDocuments?: RelatedLegalDocument[]
+  calculations?: CalculationResult | null
+  clarifyingQuestions?: ClarifyingItem[]
+  verification?: VerificationResult | null
   keyBadges?: string[]
   matchTerms?: string[]
   mode?: string
@@ -523,6 +553,8 @@ export default function ChatPage() {
                         ...m,
                         citations: ev.citations || [],
                         relatedDocuments: ev.related_documents || [],
+                        calculations: ev.calculations || null,
+                        clarifyingQuestions: ev.clarifying_questions || [],
                         keyBadges: ev.key_badges || [],
                         matchTerms: ev.match_terms || [],
                         mode: ev.mode,
@@ -533,6 +565,10 @@ export default function ChatPage() {
             } else if (ev.type === 'token') {
               setMessages((prev) =>
                 prev.map((m) => (m.id === asstId ? { ...m, text: m.text + ev.text } : m)),
+              )
+            } else if (ev.type === 'verification' && ev.verification) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === asstId ? { ...m, verification: ev.verification } : m)),
               )
             } else if (ev.type === 'done' && user) {
               reloadSessions()
@@ -821,13 +857,38 @@ export default function ChatPage() {
                             <Scale className="w-4 h-4 text-amber-300" />
                             <span>Kết quả tra cứu pháp lý</span>
                           </div>
-                          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 text-blue-100">
-                            {m.mode === 'gemini'
-                              ? 'Gemini Legal RAG'
-                              : m.mode === 'claude'
-                                ? 'Claude RAG'
-                                : 'Trích xuất căn cứ trực tiếp'}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {m.verification && (
+                              <span
+                                title={
+                                  m.verification.verified_articles?.length
+                                    ? `Đã xác minh: ${m.verification.verified_articles.join(', ')}`
+                                    : m.verification.label
+                                }
+                                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                                  m.verification.status === 'verified'
+                                    ? 'bg-blue-600/30 text-blue-100 border-blue-400/50'
+                                    : m.verification.status === 'partial'
+                                      ? 'bg-amber-500/25 text-amber-200 border-amber-400/50'
+                                      : 'bg-red-600/30 text-red-100 border-red-400/50'
+                                }`}
+                              >
+                                {m.verification.status === 'verified' ? (
+                                  <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+                                ) : (
+                                  <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+                                )}
+                                {m.verification.label}
+                              </span>
+                            )}
+                            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 text-blue-100">
+                              {m.mode === 'gemini'
+                                ? 'Gemini Legal RAG'
+                                : m.mode === 'claude'
+                                  ? 'Claude RAG'
+                                  : 'Trích xuất căn cứ trực tiếp'}
+                            </span>
+                          </div>
                         </div>
 
                         {/* Highlighted Key Facts Banner */}
@@ -849,6 +910,44 @@ export default function ChatPage() {
 
                         {/* Formatted Answer Body */}
                         <div className="p-5">
+                          {/* Plan 2: Thẻ kết quả tính toán pháp lý chính xác (Python Calculator Tool) */}
+                          {m.calculations && (
+                            <div className="mb-4 rounded-xl border border-blue-200 bg-white overflow-hidden shadow-sm">
+                              <div className="px-4 py-2.5 bg-blue-700 text-white flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide">
+                                  <Calculator className="w-4 h-4 text-amber-300" />
+                                  {m.calculations.title}
+                                </div>
+                                <span className="text-sm font-extrabold text-amber-300">
+                                  {m.calculations.primary_display}
+                                </span>
+                              </div>
+                              <div className="divide-y divide-slate-100 px-4 py-1.5 text-[14px]">
+                                {m.calculations.breakdown.map((row, idx) => (
+                                  <div key={idx} className="py-2 flex items-start justify-between gap-4">
+                                    <span className="text-slate-600">{row.label}</span>
+                                    <span className="font-semibold text-slate-900 text-right">{row.value}</span>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 text-xs text-slate-500">
+                                Căn cứ tính toán: {m.calculations.legal_basis}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Plan 2: Cảnh báo nếu Citation Verifier phát hiện điều luật ngoài nguồn */}
+                          {m.verification?.warnings && m.verification.warnings.length > 0 && (
+                            <div className="mb-4 px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1">
+                              {m.verification.warnings.map((w, idx) => (
+                                <div key={idx} className="flex items-center gap-1.5 font-medium">
+                                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{w}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
                           {m.text ? (
                             <FormattedAnswer
                               text={m.text}
@@ -864,6 +963,34 @@ export default function ChatPage() {
                           ) : (
                             <div className="text-sm text-slate-400 animate-pulse">
                               Đang tra cứu căn cứ pháp lý và tổng hợp câu trả lời...
+                            </div>
+                          )}
+
+                          {/* Plan 2: Chip chọn nhanh dữ kiện còn thiếu (Clarifier) */}
+                          {m.clarifyingQuestions && m.clarifyingQuestions.length > 0 && (
+                            <div className="mt-4 rounded-xl bg-amber-50/80 border border-amber-200 px-4 py-3.5 space-y-2.5">
+                              <div className="flex items-center gap-2 text-[13.5px] font-bold text-slate-900">
+                                <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                                Chọn nhanh tình huống của bạn để tra cứu chính xác hơn:
+                              </div>
+                              {m.clarifyingQuestions.map((cq, qi) => (
+                                <div key={qi} className="space-y-1.5">
+                                  <div className="text-[13.5px] font-medium text-slate-800">{cq.question}</div>
+                                  <div className="flex flex-wrap gap-2">
+                                    {cq.quick_options.map((opt, oi) => (
+                                      <button
+                                        key={oi}
+                                        type="button"
+                                        disabled={loading}
+                                        onClick={() => sendQuestion(`${m.question || ''} — ${opt}`)}
+                                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-blue-700 hover:text-white border border-amber-300 hover:border-blue-700 text-xs font-semibold text-slate-900 transition shadow-sm"
+                                      >
+                                        {opt}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           )}
 

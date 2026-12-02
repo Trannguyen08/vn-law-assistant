@@ -15,7 +15,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.db_models import Chunk, Document, LegalNode
 from app.pipeline.index import VI_STOPWORDS, search_index
+from app.retrieval.citation_verifier import verify_citations
+from app.retrieval.clarifier import detect_clarifying_questions
 from app.retrieval.config import get_retrieval_config
+from app.retrieval.legal_calculators import detect_and_calculate
 
 logger = logging.getLogger(__name__)
 
@@ -468,19 +471,21 @@ def build_paginated_official_document(
 
 
 GROUNDED_SYSTEM_PROMPT = (
-    "Bạn là trợ lý tư vấn tra cứu pháp luật Việt Nam: chính xác, trung thực, trình bày mạch lạc để người dân bình thường đọc 5 giây là nắm được ý chính.\n"
+    "Bạn là trợ lý tư vấn tra cứu pháp luật Việt Nam: chính xác, trung thực, trình bày mạch lạc để người dân bình thường đọc 5 giây là nắm được ý chính và biết mình đang ở trường hợp nào.\n"
     "QUY TẮC BẮT BUỘC:\n"
     "1. CHỈ sử dụng căn cứ từ các đoạn luật trong phần NGỮ CẢNH PHÁP LÝ. TUYỆT ĐỐI KHÔNG tự bịa mức phạt, con số hay điều luật không có trong ngữ cảnh.\n"
-    "2. Diễn đạt lại tự nhiên, dễ hiểu; KHÔNG chép nguyên văn cả đoạn luật dài dòng thành một khối chữ khó đọc. Mọi kết luận phải kèm trích dẫn ngắn gọn (ví dụ: *Điều 17, Nghị định 125/2020/NĐ-CP*).\n"
-    "3. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực.\n"
-    "4. Nếu ngữ cảnh không đủ căn cứ để trả lời trực tiếp câu hỏi, hãy nói thẳng trong mục Tóm tắt nhanh: 'Hiện chưa có đủ căn cứ trực tiếp trong dữ liệu để kết luận chính xác câu hỏi này' và chỉ nêu thông tin liên quan gần nhất (nếu có), không suy đoán.\n"
-    "5. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
+    "2. Diễn đạt lại tự nhiên, dễ hiểu; KHÔNG chép nguyên văn cả đoạn luật dài dòng thành một khối chữ khó đọc. Mọi kết luận phải kèm trích dẫn ngắn gọn (ví dụ: *Điều 22, Bộ luật Hình sự 2015*).\n"
+    "3. **Xử lý tình huống đời thực chưa rõ dữ kiện (RẤT QUAN TRỌNG):** Khi người dùng hỏi về một tình huống có nhiều khả năng xảy ra (vd: tự vệ gây thương tích, bị đuổi việc, vượt đèn đỏ, ly hôn...), hãy **phân tích rõ theo từng trường hợp có thể xảy ra** (ví dụ: *Trường hợp 1: Nếu là phòng vệ chính đáng...; Trường hợp 2: Nếu vượt quá giới hạn phòng vệ chính đáng...; Trường hợp 3: Nếu do vô ý / sự kiện bất ngờ...*) dựa trên các điều luật có trong ngữ cảnh, để người dùng tự đối chiếu xem mình thuộc trường hợp nào.\n"
+    "4. **Lọc nhiễu tuyệt đối:** Nếu trong NGỮ CẢNH PHÁP LÝ có lẫn 1-2 đoạn luật không liên quan đến câu hỏi, hãy **BỎ QUA HOÀN TOÀN** — TUYỆT ĐỐI KHÔNG nhắc tên hay giải thích các điều luật/tội danh không liên quan vào câu trả lời.\n"
+    "5. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực.\n"
+    "6. Nếu ngữ cảnh hoàn toàn không có căn cứ liên quan, hãy nói thẳng trong mục Tóm tắt nhanh: 'Hiện chưa có đủ căn cứ trực tiếp trong dữ liệu để kết luận chính xác câu hỏi này' và không suy đoán.\n"
+    "7. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
     "### Tóm tắt nhanh\n"
-    "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: Có/Không, hậu quả chính, mức phạt hoặc thời hạn cốt lõi; **in đậm** các con số/mốc quan trọng nhất.)\n\n"
+    "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: kết luận cốt lõi, khung xử lý hoặc các hướng chính có thể áp dụng; **in đậm** các con số/mốc quan trọng nhất.)\n\n"
     "### Chi tiết theo quy định\n"
-    "(3–5 gạch đầu dòng ngắn gọn, phân chia rõ theo từng trường hợp/mức độ nếu có. Mỗi ý chỉ 1–2 câu, nêu rõ căn cứ Điều, Khoản, Số hiệu văn bản.)\n\n"
+    "(Chia rõ theo **từng trường hợp** bằng gạch đầu dòng `- **Trường hợp 1 (...):** ...`, tối đa 4–6 ý ngắn gọn, dễ đối chiếu. Mỗi ý nêu rõ căn cứ Điều, Khoản, Số hiệu văn bản.)\n\n"
     "### Cần làm rõ thêm\n"
-    "(CHỈ viết mục này khi câu hỏi của người dùng còn chung chung hoặc thiếu dữ kiện quan trọng ảnh hưởng trực tiếp đến kết quả/mức phạt — ví dụ: là cá nhân, hộ kinh doanh hay doanh nghiệp; loại xe máy hay ô tô; số tiền/mức độ vi phạm; đã ký hợp đồng hay chưa... Viết 1–2 câu hỏi ngắn dạng gạch đầu dòng `- ...` để người dùng bổ sung. Nếu câu hỏi đã đủ rõ ràng thì BỎ HẲN mục này.)\n\n"
+    "(CHỈ viết mục này khi câu hỏi còn thiếu dữ kiện quan trọng ảnh hưởng trực tiếp đến kết quả/mức phạt. Viết 1–2 câu hỏi ngắn dạng gạch đầu dòng `- ...`. Nếu câu hỏi đã đủ rõ thì BỎ HẲN mục này.)\n\n"
     "### Có thể bạn cũng quan tâm\n"
     "(LUÔN gợi ý đúng 3 câu hỏi ngắn gọn, thực tế dạng gạch đầu dòng `- ...` xoay quanh cùng lĩnh vực/vấn đề người dùng vừa hỏi để họ có thể bấm hỏi tiếp ngay.)\n\n"
     f"Cuối cùng kết thúc bằng dòng lưu ý: *{DISCLAIMER}*"
@@ -491,8 +496,19 @@ def _build_llm_context(
     citations: List[Dict[str, Any]],
     warnings: List[str],
     related_documents: Optional[List[Dict[str, Any]]] = None,
+    calculations: Optional[Dict[str, Any]] = None,
 ) -> str:
     context_blocks = []
+    if calculations:
+        calc_lines = [
+            f"[CÔNG CỤ TÍNH TOÁN PHÁP LÝ CHÍNH XÁC — BẮT BUỘC SỬ DỤNG ĐÚNG CON SỐ NÀY]",
+            f"Công cụ: {calculations.get('title')}",
+            f"Căn cứ pháp lý: {calculations.get('legal_basis')}",
+            f"Kết quả chính: {calculations.get('primary_display')}",
+        ]
+        for step in calculations.get("breakdown") or []:
+            calc_lines.append(f"- {step.get('label')}: {step.get('value')}")
+        context_blocks.append("\n".join(calc_lines))
     for idx, c in enumerate(citations, start=1):
         status = c.get("tinh_trang_hieu_luc") or "Còn hiệu lực"
         header = (
@@ -626,6 +642,10 @@ def stream_rag_answer(
     related_documents = r_meta.get("related_documents") or []
     timings = dict(r_meta.get("timings_ms") or {})
 
+    # Plan 2: Tool-use tính toán pháp lý thuần Python + phát hiện thiếu dữ kiện (< 2ms, 0 LLM latency)
+    calculations = detect_and_calculate(question)
+    clarifying_questions = detect_clarifying_questions(question, citations)
+
     has_gemini = bool(os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip())
     active_mode = "gemini" if has_gemini else ("claude" if settings.anthropic_api_key else "extractive")
 
@@ -633,6 +653,8 @@ def stream_rag_answer(
         "type": "meta",
         "citations": citations,
         "related_documents": related_documents,
+        "calculations": calculations,
+        "clarifying_questions": clarifying_questions,
         "has_data": True,
         "mode": active_mode,
         "retrieval_mode": r_meta.get("retrieval_mode", "legacy"),
@@ -644,13 +666,13 @@ def stream_rag_answer(
     }
     yield f"data: {json.dumps(meta_payload, ensure_ascii=False)}\n\n"
 
-    if not citations:
+    if not citations and not calculations:
         no_basis_text = f"{OUT_OF_SCOPE_MSG}\n\n---\n*{DISCLAIMER}*"
         yield f"data: {json.dumps({'type': 'token', 'text': no_basis_text}, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
         return
 
-    context_text = _build_llm_context(citations, warnings, related_documents)
+    context_text = _build_llm_context(citations, warnings, related_documents, calculations=calculations)
 
     # 1. Ưu tiên Gemini API streaming thực (tự động chuyển sang gemini-3-flash-preview nếu model chính gặp 503/timeout)
     if has_gemini and settings.app_env != "test":
@@ -662,13 +684,15 @@ def stream_rag_answer(
         for m_name in fallback_models:
             try:
                 t_gen = time.perf_counter()
-                emitted = False
+                emitted_parts: List[str] = []
                 for delta in _stream_gemini_answer(question, context_text, history=history, model_override=m_name):
-                    emitted = True
+                    emitted_parts.append(delta)
                     yield f"data: {json.dumps({'type': 'token', 'text': delta}, ensure_ascii=False)}\n\n"
-                if emitted:
+                if emitted_parts:
                     gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
                     logger.info("RAG generate (Gemini stream %s) xong trong %.1fms", m_name, gen_ms)
+                    verification = verify_citations("".join(emitted_parts), citations, calculations=calculations)
+                    yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
                     return
             except Exception as exc:
@@ -681,6 +705,7 @@ def stream_rag_answer(
 
             t_gen = time.perf_counter()
             client = Anthropic(api_key=settings.anthropic_api_key)
+            emitted_parts_c: List[str] = []
             with client.messages.stream(
                 model=settings.claude_model,
                 max_tokens=1500,
@@ -693,15 +718,26 @@ def stream_rag_answer(
                 ],
             ) as stream:
                 for text_delta in stream.text_stream:
+                    emitted_parts_c.append(text_delta)
                     yield f"data: {json.dumps({'type': 'token', 'text': text_delta}, ensure_ascii=False)}\n\n"
             logger.info("RAG generate (Claude) xong trong %.1fms", (time.perf_counter() - t_gen) * 1000.0)
+            verification = verify_citations("".join(emitted_parts_c), citations, calculations=calculations)
+            yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
             return
         except Exception as exc:
             logger.warning("Claude API streaming lỗi, chuyển sang extractive fallback: %s", exc)
 
-    # 3. Extractive fallback (luôn kèm cảnh báo hiệu lực nếu có + disclaimer)
-    answer = _build_extractive_answer(question, citations, keywords)
+    # 3. Extractive fallback (luôn kèm kết quả tính toán nếu có + cảnh báo hiệu lực + disclaimer)
+    answer = _build_extractive_answer(question, citations, keywords) if citations else ""
+    if calculations:
+        calc_md = (
+            f"### Tóm tắt nhanh\n{calculations['summary']}\n\n"
+            f"### Chi tiết theo quy định\n"
+            + "\n".join(f"- **{s['label']}:** {s['value']}" for s in calculations.get("breakdown") or [])
+            + f"\n- **Căn cứ áp dụng:** *{calculations['legal_basis']}*"
+        )
+        answer = calc_md if not answer else f"{calc_md}\n\n{answer}"
     if warnings:
         warn_block = "\n".join(f"> ⚠️ {w}" for w in warnings)
         answer = f"{warn_block}\n\n{answer}"
@@ -711,4 +747,6 @@ def stream_rag_answer(
     for i in range(0, len(answer), chunk_size):
         piece = answer[i : i + chunk_size]
         yield f"data: {json.dumps({'type': 'token', 'text': piece}, ensure_ascii=False)}\n\n"
+    verification = verify_citations(answer, citations, calculations=calculations)
+    yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
     yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"

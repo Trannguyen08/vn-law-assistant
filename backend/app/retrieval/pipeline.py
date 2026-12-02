@@ -240,6 +240,50 @@ class SemanticRetrievalPipeline:
 
         # Khử trùng theo (document_id, dieu, khoan) trước khi đưa vào Reranker
         candidates = _deduplicate_by_article(candidates, max_per_article=3)
+
+        # 2b. Multi-hop Legal Graph Retrieval (Plan 2):
+        # Nếu Top ứng viên là Luật/Bộ luật, tự động kéo thêm tối đa 3 chunk liên quan nhất từ Nghị định hướng dẫn/sửa đổi
+        # còn hiệu lực trong Legal Graph vào pool Reranker (độ trễ < 20ms).
+        if self.use_legal_rules and candidates and not document_id:
+            try:
+                from app.services.legal_graph_service import get_related_documents_for_ids
+
+                top_doc_ids = list(dict.fromkeys(
+                    int(c["document_id"]) for c in candidates[:4] if c.get("document_id") is not None
+                ))
+                if top_doc_ids:
+                    rel_docs = get_related_documents_for_ids(db, top_doc_ids, limit=4)
+                    guide_doc_ids = [
+                        int(r["document_id"])
+                        for r in rel_docs
+                        if r.get("is_in_database")
+                        and r.get("document_id")
+                        and r.get("direction") == "incoming"
+                        and r.get("relation_type") in ("guides", "amends")
+                        and int(r["document_id"]) not in top_doc_ids
+                    ][:2]
+                    if guide_doc_ids:
+                        existing_ids = {c.get("chunk_id") for c in candidates}
+                        mh_query = qu_info.get("legal_query") or question
+                        extra_hits: List[Dict[str, Any]] = []
+                        for g_doc_id in guide_doc_ids:
+                            g_hits = self.hybrid._search_bm25(
+                                query=mh_query,
+                                top_k=2,
+                                document_id=g_doc_id,
+                            )
+                            for gh in g_hits:
+                                if gh.get("chunk_id") not in existing_ids and not _is_expired_status(
+                                    gh.get("tinh_trang_hieu_luc")
+                                ):
+                                    existing_ids.add(gh.get("chunk_id"))
+                                    gh["multi_hop_source"] = "legal_graph"
+                                    extra_hits.append(gh)
+                        if extra_hits:
+                            candidates = candidates[: max(rerank_input_k, 14)] + extra_hits[:3]
+            except Exception as exc:
+                logger.debug("Multi-hop Legal Graph bỏ qua do lỗi nhẹ: %s", exc)
+
         timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
 
         # 3. Cross-Encoder Reranker + Self-healing domain fallback

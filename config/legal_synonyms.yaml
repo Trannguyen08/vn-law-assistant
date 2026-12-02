@@ -75,3 +75,21 @@ synonyms:
   # An ninh mạng
   - colloquial: ["bôi nhọ trên mạng", "tin giả", "xúc phạm trên facebook", "lừa đảo mạng"]
     legal: ["hành vi bị nghiêm cấm về an ninh mạng", "thông tin sai sự thật", "không gian mạng"]
+
+  # Hình sự & Tình huống đời thực
+  - colloquial: ["tự vệ", "chống trả", "đánh lại để tự vệ", "phòng vệ"]
+    legal: ["phòng vệ chính đáng", "vượt quá giới hạn phòng vệ chính đáng"]
+  - colloquial: ["vô tình", "lỡ tay", "không cố ý", "ngoài ý muốn"]
+    legal: ["vô ý", "sự kiện bất ngờ"]
+  - colloquial: ["đánh nhau", "đánh bị thương", "gây thương tích"]
+    legal: ["cố ý gây thương tích", "gây thương tích do vượt quá giới hạn phòng vệ chính đáng"]
+  - colloquial: ["làm chết người", "đánh chết người"]
+    legal: ["vô ý làm chết người", "giết người do vượt quá giới hạn phòng vệ chính đáng"]
+  - colloquial: ["lừa đảo", "lừa tiền", "bị lừa tiền"]
+    legal: ["tội lừa đảo chiếm đoạt tài sản"]
+  - colloquial: ["ăn trộm", "trộm cắp", "móc túi", "ăn cắp"]
+    legal: ["tội trộm cắp tài sản"]
+  - colloquial: ["cướp giật", "cướp đồ", "bị cướp"]
+    legal: ["tội cướp giật tài sản", "tội cướp tài sản"]
+  - colloquial: ["bồi thường", "đền bù thiệt hại"]
+    legal: ["bồi thường thiệt hại ngoài hợp đồng"]

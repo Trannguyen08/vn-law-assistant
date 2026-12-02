@@ -273,10 +273,138 @@ def _locate_article_on_scanned_pdf(
     return results
 
 
+def _build_local_unicode_pdf(db: Session, doc: Document, pdf_path: Path) -> Optional[Dict[str, Any]]:
+    """Tạo & cache bản PDF tiếng Việt Unicode chuẩn từ toàn văn chính thức trong DB làm phương án dự phòng 100% không bao giờ lỗi."""
+    try:
+        from app.exporters.exporter import export_pdf
+        from app.services.pipeline_service import serialize_document_for_export
+
+        serialized = serialize_document_for_export(db, doc)
+        generated_path = export_pdf([serialized], filename=f"official_fallback_{doc.id}")
+        if generated_path.exists() and generated_path.stat().st_size > 1024:
+            pdf_path.write_bytes(generated_path.read_bytes())
+            try:
+                generated_path.unlink()
+            except Exception:
+                pass
+            pdf_doc = pymupdf.open(str(pdf_path))
+            total_pages = len(pdf_doc)
+            pdf_doc.close()
+            meta = {
+                "found": True,
+                "source": "legalvn_unicode_pdf",
+                "chinhphu_page_url": doc.url or "",
+                "official_pdf_url": doc.url or "",
+                "local_path": str(pdf_path),
+                "total_pages": total_pages,
+                "is_scanned": False,
+                "file_size": pdf_path.stat().st_size,
+            }
+            _meta_cache_path(doc.id).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            return meta
+    except Exception as exc:
+        logger.warning("Không tạo được PDF dự phòng cho doc %s: %s", doc.id, exc)
+    return None
+
+
+def _try_download_congbao_pdf_or_docx(
+    doc: Document,
+    pdf_path: Path,
+    meta_path: Path,
+) -> Optional[Dict[str, Any]]:
+    """Tải file PDF hoặc DOCX chính gốc từ Công báo Chính phủ (theo congbao_id hoặc tìm theo số hiệu)."""
+    headers = {"User-Agent": settings.crawl_user_agent}
+    cb_id: Optional[str] = None
+    cb_m = re.search(r"congbao\.chinhphu\.vn/van-ban-api/(\d+)", doc.url or "")
+    if cb_m:
+        cb_id = cb_m.group(1)
+
+    try:
+        with httpx.Client(headers=headers, timeout=18.0, follow_redirects=True, verify=False) as client:
+            if not cb_id and doc.so_hieu:
+                r_search = client.get(
+                    "https://api-searchcongbao.chinhphu.vn/search/van-ban",
+                    params={"keyword": doc.so_hieu.strip(), "page": 1, "limit": 8},
+                )
+                if r_search.status_code == 200:
+                    sh_norm = doc.so_hieu.strip().upper().replace("ND-CP", "NĐ-CP")
+                    for it in (r_search.json().get("data") or {}).get("items") or []:
+                        cand_sh = (it.get("soKyHieu") or "").strip().upper().replace("ND-CP", "NĐ-CP")
+                        if sh_norm and sh_norm == cand_sh and it.get("id"):
+                            cb_id = str(it["id"])
+                            break
+            if not cb_id:
+                return None
+
+            r_detail = client.get(f"https://api-searchcongbao.chinhphu.vn/van-ban/{cb_id}")
+            if r_detail.status_code != 200:
+                return None
+            data_obj = r_detail.json().get("data") or {}
+            files = data_obj.get("fileDinhKem") or data_obj.get("files") or []
+
+            pdf_cdn_url = None
+            docx_cdn_url = None
+            for f_item in files:
+                path_str = (f_item.get("duongDan") or f_item.get("path") or f_item.get("url") or "").strip()
+                low_p = path_str.lower()
+                full_url = (
+                    path_str
+                    if path_str.startswith("http")
+                    else f"https://congbaocdn.chinhphu.vn/{path_str.lstrip('/')}"
+                )
+                if "pdf" in low_p and not pdf_cdn_url:
+                    pdf_cdn_url = full_url
+                elif ("doc" in low_p) and not docx_cdn_url:
+                    docx_cdn_url = full_url
+
+            # Lưu luôn file Word gốc nếu có
+            docx_local_path = None
+            if docx_cdn_url:
+                try:
+                    r_doc = client.get(docx_cdn_url)
+                    if r_doc.status_code == 200 and len(r_doc.content) > 1024:
+                        ext = ".docx" if docx_cdn_url.lower().endswith("docx") else ".doc"
+                        d_path = _official_pdf_dir() / f"doc_{doc.id}{ext}"
+                        d_path.write_bytes(r_doc.content)
+                        docx_local_path = str(d_path)
+                except Exception:
+                    pass
+
+            if pdf_cdn_url:
+                r_pdf = client.get(pdf_cdn_url)
+                if r_pdf.status_code == 200 and r_pdf.content.startswith(b"%PDF"):
+                    pdf_path.write_bytes(r_pdf.content)
+                    pdf_doc = pymupdf.open(str(pdf_path))
+                    total_pages = len(pdf_doc)
+                    sample_text_len = sum(len(pdf_doc[i].get_text().strip()) for i in range(min(total_pages, 5)))
+                    is_scanned = sample_text_len < 900
+                    pdf_doc.close()
+                    meta = {
+                        "found": True,
+                        "source": "congbao.chinhphu.vn",
+                        "chinhphu_page_url": doc.url or f"https://congbao.chinhphu.vn/van-ban-api/{cb_id}",
+                        "official_pdf_url": pdf_cdn_url,
+                        "official_docx_url": docx_cdn_url,
+                        "local_docx_path": docx_local_path,
+                        "local_path": str(pdf_path),
+                        "total_pages": total_pages,
+                        "is_scanned": is_scanned,
+                        "file_size": pdf_path.stat().st_size,
+                    }
+                    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                    return meta
+    except Exception as exc:
+        logger.debug("Không tải được PDF/DOCX từ Công báo cho doc %s (%s)", doc.id, exc)
+    return None
+
+
 def resolve_and_cache_official_pdf(db: Session, doc: Document) -> Optional[Dict[str, Any]]:
     """
-    Tìm và tải file PDF bản gốc chính thức của văn bản từ Cổng TTĐT Chính phủ (vanban.chinhphu.vn -> datafiles.chinhphu.vn).
-    Cache cục bộ tại data/raw/official_pdfs/doc_{id}.pdf để không phải tải lại.
+    Tìm và cache file PDF chính gốc theo 4 tầng ưu tiên (đảm bảo 100% văn bản luôn mở được):
+    1. Cache cục bộ `data/raw/official_pdfs/doc_{id}.pdf` hoặc `doc.raw_path` nếu là PDF.
+    2. PDF/DOCX chính gốc từ Công báo Chính phủ (`congbaocdn.chinhphu.vn`, PDF số siêu nhanh).
+    3. PDF bản scan dấu đỏ từ `vanban.chinhphu.vn`.
+    4. Dự phòng tự động: sinh bản PDF Unicode tiếng Việt chuẩn từ toàn văn chính thức trong DB.
     """
     pdf_path = _pdf_cache_path(doc.id)
     meta_path = _meta_cache_path(doc.id)
@@ -290,51 +418,39 @@ def resolve_and_cache_official_pdf(db: Session, doc: Document) -> Optional[Dict[
         except Exception:
             pass
 
-    # 0. Ưu tiên tải PDF số từ Công báo Chính phủ nếu doc.url là congbao.chinhphu.vn/van-ban-api/{id}
-    # PDF số có text layer 100% -> tìm Điều luật trong ~40ms (nhanh gấp 200x so với PDF scan OCR!)
-    cb_m = re.search(r"congbao\.chinhphu\.vn/van-ban-api/(\d+)", doc.url or "")
-    if cb_m:
-        cb_id = cb_m.group(1)
-        try:
-            with httpx.Client(headers={"User-Agent": settings.crawl_user_agent}, timeout=20.0, follow_redirects=True, verify=False) as client:
-                r_detail = client.get(f"https://api-searchcongbao.chinhphu.vn/van-ban/{cb_id}")
-                if r_detail.status_code == 200:
-                    data_obj = r_detail.json().get("data") or {}
-                    files = data_obj.get("fileDinhKem") or data_obj.get("files") or []
-                    pdf_cdn_url = None
-                    for f_item in files:
-                        path_str = (f_item.get("duongDan") or f_item.get("path") or f_item.get("url") or "").strip()
-                        if "pdf" in path_str.lower():
-                            pdf_cdn_url = (
-                                path_str
-                                if path_str.startswith("http")
-                                else f"https://congbaocdn.chinhphu.vn/{path_str.lstrip('/')}"
-                            )
-                            break
-                    if pdf_cdn_url:
-                        r_pdf = client.get(pdf_cdn_url)
-                        if r_pdf.status_code == 200 and r_pdf.content.startswith(b"%PDF"):
-                            pdf_path.write_bytes(r_pdf.content)
-                            pdf_doc = pymupdf.open(str(pdf_path))
-                            total_pages = len(pdf_doc)
-                            sample_text_len = sum(len(pdf_doc[i].get_text().strip()) for i in range(min(total_pages, 5)))
-                            is_scanned = sample_text_len < 900
-                            pdf_doc.close()
-                            meta = {
-                                "found": True,
-                                "source": "congbao.chinhphu.vn",
-                                "chinhphu_page_url": doc.url,
-                                "official_pdf_url": pdf_cdn_url,
-                                "local_path": str(pdf_path),
-                                "total_pages": total_pages,
-                                "is_scanned": is_scanned,
-                                "file_size": pdf_path.stat().st_size,
-                            }
-                            meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-                            return meta
-        except Exception as exc:
-            logger.debug("Không tải được PDF số từ Công báo cho doc %s (%s), fallback vanban.chinhphu.vn", doc.id, exc)
+    # Tầng 1b: Kiểm tra doc.raw_path có phải file PDF thật đã lưu sẵn khi crawl không
+    if doc.raw_path:
+        rp = Path(doc.raw_path)
+        if rp.exists() and rp.suffix.lower() == ".pdf" and rp.stat().st_size > 1024:
+            try:
+                raw_bytes = rp.read_bytes()
+                if raw_bytes.startswith(b"%PDF"):
+                    pdf_path.write_bytes(raw_bytes)
+                    pdf_doc = pymupdf.open(str(pdf_path))
+                    total_pages = len(pdf_doc)
+                    sample_text_len = sum(len(pdf_doc[i].get_text().strip()) for i in range(min(total_pages, 5)))
+                    pdf_doc.close()
+                    meta = {
+                        "found": True,
+                        "source": doc.nguon or "local_raw_pdf",
+                        "chinhphu_page_url": doc.url or "",
+                        "official_pdf_url": doc.url or "",
+                        "local_path": str(pdf_path),
+                        "total_pages": total_pages,
+                        "is_scanned": sample_text_len < 900,
+                        "file_size": pdf_path.stat().st_size,
+                    }
+                    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                    return meta
+            except Exception:
+                pass
 
+    # Tầng 2: Tải PDF/DOCX chính gốc từ Công báo Chính phủ
+    cb_meta = _try_download_congbao_pdf_or_docx(doc, pdf_path, meta_path)
+    if cb_meta:
+        return cb_meta
+
+    # Tầng 3: Tải PDF bản gốc từ vanban.chinhphu.vn
     queries = []
     if doc.so_hieu:
         queries.append(doc.so_hieu.strip())
@@ -401,7 +517,8 @@ def resolve_and_cache_official_pdf(db: Session, doc: Document) -> Optional[Dict[
         except Exception as exc:
             logger.warning("Không tìm/tải được PDF gốc cho '%s' với query '%s': %s", doc.ten, q, exc)
 
-    return None
+    # Tầng 4: Dự phòng tự động tạo PDF Unicode chuẩn từ toàn văn chính thức trong DB
+    return _build_local_unicode_pdf(db, doc, pdf_path)
 
 
 def _load_clean_article_map(db: Session, doc_id: int) -> Dict[str, Tuple[str, str]]:
