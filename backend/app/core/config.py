@@ -1,6 +1,7 @@
 """Cấu hình ứng dụng đọc từ biến môi trường và file .env."""
 
 from pathlib import Path
+from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,8 +24,33 @@ class Settings(BaseSettings):
 
     admin_token: str = "admin123"
 
+    # Database (PostgreSQL mặc định, có thể tùy chỉnh qua .env)
+    db_engine: str = "postgresql"  # postgresql | sqlite
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "legalvn"
+    postgres_user: str = "legalvn"
+    postgres_password: str = "legalvn_secret"
+    database_url: str = ""
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800
+    db_echo: bool = False
+
+    # Google OAuth & JWT (chỉ hỗ trợ đăng nhập bằng Google)
+    auth_google_client_id: str = ""
+    auth_google_client_secret: str = ""
+    auth_google_redirect_uri: str = "http://localhost:5173/auth-api/google/callback"
+    frontend_url: str = "http://localhost:5173"
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 30
+    jwt_refresh_token_expire_days: int = 7
+
     anthropic_api_key: str = ""
     claude_model: str = "claude-3-5-sonnet-20241022"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.1-flash-lite"
     enable_llm_labeling: bool = False
 
     crawl_rate_limit_rps: float = 1.0
@@ -69,6 +95,41 @@ class Settings(BaseSettings):
     @property
     def db_path(self) -> Path:
         return self.data_path / "app.db"
+
+    @property
+    def effective_database_url(self) -> str:
+        """Trả về SQLAlchemy URL hoàn chỉnh từ DATABASE_URL hoặc các biến POSTGRES_* trong .env."""
+        raw = (self.database_url or "").strip()
+        if raw:
+            if raw.startswith("postgres://"):
+                return raw.replace("postgres://", "postgresql+psycopg2://", 1)
+            if raw.startswith("postgresql://"):
+                return raw.replace("postgresql://", "postgresql+psycopg2://", 1)
+            return raw
+
+        if (self.db_engine or "").strip().lower() == "sqlite":
+            return f"sqlite:///{self.db_path.as_posix()}"
+
+        user = quote_plus(self.postgres_user)
+        pwd = quote_plus(self.postgres_password)
+        return (
+            f"postgresql+psycopg2://{user}:{pwd}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+    @property
+    def is_postgres(self) -> bool:
+        return self.effective_database_url.startswith("postgresql")
+
+    @property
+    def masked_database_url(self) -> str:
+        """Hiển thị chuỗi kết nối an toàn (ẩn mật khẩu) cho healthcheck/log."""
+        if not self.is_postgres:
+            return self.effective_database_url
+        return (
+            f"postgresql://{self.postgres_user}:***"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
 
     def ensure_dirs(self) -> None:
         """Tạo sẵn các thư mục dữ liệu nếu chưa tồn tại."""

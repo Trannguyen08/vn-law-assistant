@@ -2,7 +2,7 @@
 
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, selectinload
 
 from app.core.auth import verify_admin_token
 from app.core.database import get_db
@@ -27,7 +27,7 @@ def list_documents(
     nam: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Document)
+    query = db.query(Document).options(defer(Document.raw_text), defer(Document.clean_text))
     if q:
         like = f"%{q.strip()}%"
         query = query.filter((Document.ten.ilike(like)) | (Document.so_hieu.ilike(like)))
@@ -42,14 +42,17 @@ def list_documents(
 
 @router.get("/{doc_id}", response_model=DocumentDetailOut)
 def get_document_detail(doc_id: int, db: Session = Depends(get_db)):
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    doc = (
+        db.query(Document)
+        .options(
+            selectinload(Document.nodes).selectinload(LegalNode.labels),
+            selectinload(Document.labels),
+        )
+        .filter(Document.id == doc_id)
+        .first()
+    )
     if not doc:
         raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
-    # Đảm bảo nodes & labels được load đầy đủ
-    _ = doc.nodes
-    for n in doc.nodes:
-        _ = n.labels
-    _ = doc.labels
     return doc
 
 
@@ -61,6 +64,14 @@ def delete_document(doc_id: int, db: Session = Depends(get_db)):
     db.delete(doc)
     db.commit()
     search_index.rebuild(db)
+    try:
+        from app.core.config import settings
+        from app.retrieval.pipeline import get_semantic_pipeline
+
+        if settings.app_env != "test":
+            get_semantic_pipeline().remove_documents([doc_id])
+    except Exception:
+        pass
     return {"deleted": True, "id": doc_id}
 
 

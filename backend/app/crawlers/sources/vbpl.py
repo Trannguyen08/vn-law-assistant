@@ -29,11 +29,40 @@ def _slug_to_tokens(slug: str) -> set[str]:
 
 
 def _extract_so_hieu_from_slug(slug: str) -> Optional[str]:
-    m = re.search(r"-so-(\d+-\d{4}-qh\d+)", slug.lower())
+    low = slug.lower()
+    m = re.search(
+        r"(?:-so-|^|-)(\d{1,4}-\d{4}-(?:qh\d+|nd-cp|tt-[a-z0-9]+|ttlt-[a-z0-9]+(?:-[a-z0-9]+)?|ubtvqh\d+|nq-cp|nq-qh\d+|nq-hdtp|qd-ttg))(?:-|--|$)",
+        low,
+    )
     if m:
         parts = m.group(1).split("-")
-        return f"{parts[0]}/{parts[1]}/{parts[2].upper()}"
+        num, year = parts[0], parts[1]
+        tail = (
+            "-".join(parts[2:])
+            .upper()
+            .replace("ND-CP", "NĐ-CP")
+            .replace("QD-TTG", "QĐ-TTg")
+            .replace("NQ-HDTP", "NQ-HĐTP")
+        )
+        return f"{num}/{year}/{tail}"
     return None
+
+
+def _extract_year_from_slug(slug: str) -> Optional[int]:
+    m = re.search(r"(?:nam-|-)((?:19|20)\d{2})(?:-|--|$)", slug.lower())
+    if m:
+        y = int(m.group(1))
+        if 1990 <= y <= 2030:
+            return y
+    return None
+
+
+DOC_TYPE_SLUGS: Dict[str, tuple[str, ...]] = {
+    "Luật": ("luat-", "bo-luat-", "hien-phap-"),
+    "Nghị định": ("nghi-dinh-",),
+    "Thông tư": ("thong-tu-", "thong-tu-lien-tich-"),
+    "Nghị quyết": ("nghi-quyet-",),
+}
 
 
 class VbplSource(BaseSource):
@@ -47,17 +76,24 @@ class VbplSource(BaseSource):
     def _sitemap_cache_file(self) -> Path:
         return settings.raw_dir / "vbpl_sitemap_laws.json"
 
-    def _load_sitemap_laws(self, refresh: bool = False) -> List[str]:
-        """Đọc danh sách URL Hiến pháp / Bộ luật / Luật từ sitemap chính thức của vbpl.vn (có cache)."""
-        if not refresh and self._sitemap_cache_file.exists():
+    def _sitemap_cache_for_type(self, doc_type: str) -> Path:
+        key = _strip_accents(doc_type).replace(" ", "_")
+        return settings.raw_dir / f"vbpl_sitemap_{key}.json"
+
+    def _load_sitemap_by_type(self, doc_type: str = "Luật", refresh: bool = False) -> List[str]:
+        """Đọc danh sách URL theo loại văn bản (Luật / Nghị định / Thông tư / Nghị quyết) từ sitemap vbpl.vn."""
+        prefixes = DOC_TYPE_SLUGS.get(doc_type, DOC_TYPE_SLUGS["Luật"])
+        cache_file = self._sitemap_cache_file if doc_type == "Luật" else self._sitemap_cache_for_type(doc_type)
+
+        if not refresh and cache_file.exists():
             try:
-                data = json.loads(self._sitemap_cache_file.read_text(encoding="utf-8"))
-                if isinstance(data, list) and len(data) > 50:
+                data = json.loads(cache_file.read_text(encoding="utf-8"))
+                if isinstance(data, list) and len(data) > 10:
                     return data
             except Exception:
                 pass
 
-        all_laws: List[str] = []
+        matched: List[str] = []
         for idx in range(1, 13):
             url = f"https://vbpl.vn/sitemap/{idx}.xml"
             try:
@@ -65,30 +101,92 @@ class VbplSource(BaseSource):
                 locs = re.findall(r"<loc>([^<]+)</loc>", resp.text)
                 for loc in locs:
                     slug = loc.rsplit("/", 1)[-1].lower()
-                    if slug.startswith(("luat-", "bo-luat-", "hien-phap-")):
-                        all_laws.append(loc)
+                    if slug.startswith(prefixes):
+                        matched.append(loc)
             except Exception as exc:
                 logger.warning("[vbpl] Không tải được %s: %s", url, exc)
 
-        if all_laws:
-            self._sitemap_cache_file.write_text(
-                json.dumps(all_laws, ensure_ascii=False, indent=2), encoding="utf-8"
+        if matched:
+            cache_file.write_text(
+                json.dumps(matched, ensure_ascii=False, indent=2), encoding="utf-8"
             )
-        return all_laws
+        return matched
+
+    def _load_sitemap_laws(self, refresh: bool = False) -> List[str]:
+        """Đọc danh sách URL Hiến pháp / Bộ luật / Luật từ sitemap chính thức của vbpl.vn (có cache)."""
+        return self._load_sitemap_by_type("Luật", refresh=refresh)
+
+    def discover_by_type(
+        self,
+        doc_type: str = "Nghị định",
+        *,
+        limit: Optional[int] = None,
+        year_from: Optional[int] = None,
+        keyword: Optional[str] = None,
+        refresh: bool = False,
+    ) -> List[SearchResult]:
+        """Quét cạn toàn bộ danh mục Nghị định / Thông tư / Luật / Nghị quyết từ sitemap chính thức vbpl.vn."""
+        urls = self._load_sitemap_by_type(doc_type, refresh=refresh)
+        if not urls:
+            return []
+
+        kw_tokens = _slug_to_tokens(keyword) if keyword else set()
+        candidates: List[tuple[int, str]] = []
+        for url in urls:
+            slug = url.rsplit("/", 1)[-1].lower()
+            base_slug = slug.split("--")[0]
+            year = _extract_year_from_slug(base_slug) or 0
+            if year_from and year and year < year_from:
+                continue
+            if kw_tokens:
+                s_tokens = _slug_to_tokens(base_slug)
+                if not (kw_tokens & s_tokens):
+                    continue
+            candidates.append((year, url))
+
+        # Ưu tiên văn bản ban hành mới nhất trước; limit=None => quét cạn toàn bộ
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        selected = candidates if limit is None else candidates[:limit]
+        results: List[SearchResult] = []
+        for year, url in selected:
+            slug = url.rsplit("/", 1)[-1]
+            base_slug = slug.split("--")[0]
+            so_hieu = _extract_so_hieu_from_slug(base_slug)
+            title = base_slug.replace("-", " ").title()
+            results.append(
+                SearchResult(
+                    title=title,
+                    url=url,
+                    source=self.name,
+                    so_hieu=so_hieu,
+                    snippet=str(year) if year else None,
+                )
+            )
+        return results
 
     def search(self, query: str, limit: int = 10) -> List[SearchResult]:
-        """Tìm kiếm văn bản trên chỉ mục sitemap chính thức của vbpl.vn."""
-        laws = self._load_sitemap_laws()
+        """Tìm kiếm văn bản trên chỉ mục sitemap chính thức của vbpl.vn (hỗ trợ Luật, Nghị định, Thông tư)."""
+        q_clean = _strip_accents(query)
+        target_type = "Luật"
+        if "nghi dinh" in q_clean or "nd-cp" in q_clean:
+            target_type = "Nghị định"
+        elif "thong tu" in q_clean or "/tt-" in q_clean or "-tt-" in q_clean:
+            target_type = "Thông tư"
+        elif "nghi quyet" in q_clean or "nq-cp" in q_clean:
+            target_type = "Nghị quyết"
+
+        laws = self._load_sitemap_by_type(target_type)
+        if not laws and target_type != "Luật":
+            laws = self._load_sitemap_laws()
         if not laws:
             return []
 
-        q_clean = _strip_accents(query)
         q_tokens = _slug_to_tokens(query)
         if not q_tokens:
             return []
 
-        # Nhận diện số hiệu trong query nếu có (vd: 09/2017/QH14 -> 09-2017-qh14)
-        so_hieu_m = re.search(r"(\d+)[/-](\d{4})[/-](qh\d+)", q_clean)
+        # Nhận diện số hiệu trong query nếu có (vd: 09/2017/QH14, 168/2024/NĐ-CP -> 168-2024-nd-cp)
+        so_hieu_m = re.search(r"(\d+)[/-](\d{4})[/-](qh\d+|nd-cp|tt-[a-z0-9-]+|nq-cp)", q_clean)
         so_hieu_slug = f"{so_hieu_m.group(1)}-{so_hieu_m.group(2)}-{so_hieu_m.group(3)}" if so_hieu_m else None
 
         scored: List[tuple[float, str]] = []

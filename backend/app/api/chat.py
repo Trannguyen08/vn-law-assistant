@@ -1,15 +1,25 @@
 """API công khai cho trang Chat Box RAG truy vấn văn bản pháp luật và xem file văn bản Quốc hội có highlight đa trang."""
 
-from typing import Optional
+from datetime import datetime, timezone
+import json
+from typing import Any, Dict, Generator, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.auth import get_current_user, get_optional_current_user
 from app.core.config import settings
 from app.core.database import get_db
 from app.exporters.exporter import run_export
-from app.models.db_models import Chunk, Document
-from app.models.schemas import ChatRequest
+from app.models.db_models import ChatMessage, ChatSession, Chunk, Document, User
+from app.models.schemas import (
+    ChatRequest,
+    ChatSessionCreate,
+    ChatSessionDetailOut,
+    ChatSessionSummaryOut,
+    ChatSessionUpdate,
+)
 from app.services.official_pdf_service import (
     analyze_and_highlight_official_pdf,
     render_official_pdf_highlighted_bytes,
@@ -37,14 +47,22 @@ SAMPLE_QUESTIONS = [
 @router.get("/info")
 def chat_info(db: Session = Depends(get_db)):
     """Thông tin trạng thái dữ liệu, bộ lọc luật/lĩnh vực và câu hỏi gợi ý."""
-    docs = db.query(Document).order_by(Document.ten.asc()).all()
-    total_chunks = db.query(Chunk).count()
+    docs = (
+        db.query(Document.id, Document.ten, Document.so_hieu, Document.linh_vuc)
+        .order_by(Document.ten.asc())
+        .all()
+    )
+    total_chunks = int(db.query(func.count(Chunk.id)).scalar() or 0)
     domains = sorted({d.linh_vuc for d in docs if d.linh_vuc})
     return {
         "has_data": total_chunks > 0,
         "total_documents": len(docs),
         "total_chunks": total_chunks,
-        "mode": "claude" if settings.anthropic_api_key else "extractive",
+        "mode": (
+            "gemini"
+            if settings.gemini_api_key
+            else ("claude" if settings.anthropic_api_key else "extractive")
+        ),
         "domains": domains,
         "documents": [
             {"id": d.id, "ten": d.ten, "so_hieu": d.so_hieu, "linh_vuc": d.linh_vuc}
@@ -54,17 +72,218 @@ def chat_info(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/sessions", response_model=List[ChatSessionSummaryOut])
+def list_chat_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lấy danh sách phiên trò chuyện đã lưu của người dùng hiện tại."""
+    rows = (
+        db.query(ChatSession, func.count(ChatMessage.id).label("msg_count"))
+        .outerjoin(ChatMessage, ChatMessage.session_id == ChatSession.id)
+        .filter(ChatSession.user_id == current_user.id)
+        .group_by(ChatSession.id)
+        .order_by(ChatSession.updated_at.desc(), ChatSession.id.desc())
+        .all()
+    )
+    return [
+        ChatSessionSummaryOut(
+            id=sess.id,
+            title=sess.title,
+            message_count=int(cnt or 0),
+            created_at=sess.created_at,
+            updated_at=sess.updated_at,
+        )
+        for sess, cnt in rows
+    ]
+
+
+@router.post("/sessions", response_model=ChatSessionSummaryOut)
+def create_chat_session(
+    payload: ChatSessionCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Tạo một phiên trò chuyện mới cho người dùng đã đăng nhập."""
+    title = (payload.title or "").strip()[:200] or "Cuộc trò chuyện mới"
+    sess = ChatSession(user_id=current_user.id, title=title)
+    db.add(sess)
+    db.commit()
+    db.refresh(sess)
+    return ChatSessionSummaryOut(
+        id=sess.id,
+        title=sess.title,
+        message_count=0,
+        created_at=sess.created_at,
+        updated_at=sess.updated_at,
+    )
+
+
+@router.get("/sessions/{session_id}", response_model=ChatSessionDetailOut)
+def get_chat_session_detail(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lấy toàn bộ tin nhắn trong một phiên trò chuyện thuộc quyền sở hữu của người dùng."""
+    sess = (
+        db.query(ChatSession)
+        .filter(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+        .first()
+    )
+    if not sess:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên trò chuyện.")
+    _ = sess.messages
+    return sess
+
+
+@router.patch("/sessions/{session_id}", response_model=ChatSessionSummaryOut)
+def rename_chat_session(
+    session_id: int,
+    payload: ChatSessionUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Đổi tên phiên trò chuyện."""
+    sess = (
+        db.query(ChatSession)
+        .filter(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+        .first()
+    )
+    if not sess:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên trò chuyện.")
+    new_title = payload.title.strip()[:200]
+    if not new_title:
+        raise HTTPException(status_code=400, detail="Tên phiên trò chuyện không được để trống.")
+    sess.title = new_title
+    sess.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(sess)
+    msg_count = db.query(ChatMessage).filter(ChatMessage.session_id == sess.id).count()
+    return ChatSessionSummaryOut(
+        id=sess.id,
+        title=sess.title,
+        message_count=msg_count,
+        created_at=sess.created_at,
+        updated_at=sess.updated_at,
+    )
+
+
+@router.delete("/sessions/{session_id}")
+def delete_chat_session(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Xóa phiên trò chuyện và toàn bộ tin nhắn bên trong."""
+    sess = (
+        db.query(ChatSession)
+        .filter(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+        .first()
+    )
+    if not sess:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên trò chuyện.")
+    db.delete(sess)
+    db.commit()
+    return {"deleted": True, "id": session_id}
+
+
 @router.post("/ask")
-def ask_legal_question(payload: ChatRequest, db: Session = Depends(get_db)):
-    """Trả lời câu hỏi pháp luật dạng SSE streaming kèm trích dẫn Điều/Khoản & từ khóa highlight."""
-    return StreamingResponse(
-        stream_rag_answer(
+def ask_legal_question(
+    payload: ChatRequest,
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    """Trả lời câu hỏi pháp luật dạng SSE streaming; tự động lưu vào ChatSession nếu đã đăng nhập."""
+    active_session: Optional[ChatSession] = None
+    history = list(payload.history or [])
+
+    if current_user is not None:
+        if payload.session_id is not None:
+            active_session = (
+                db.query(ChatSession)
+                .filter(ChatSession.id == payload.session_id, ChatSession.user_id == current_user.id)
+                .first()
+            )
+            if not active_session:
+                raise HTTPException(status_code=404, detail="Không tìm thấy phiên trò chuyện.")
+            if not history:
+                prev_msgs = (
+                    db.query(ChatMessage)
+                    .filter(ChatMessage.session_id == active_session.id)
+                    .order_by(ChatMessage.id.desc())
+                    .limit(6)
+                    .all()
+                )
+                history = [
+                    {"role": m.role, "content": (m.content or "")[:400]}
+                    for m in reversed(prev_msgs)
+                ]
+        else:
+            title = (payload.question or "").strip()[:80] or "Cuộc trò chuyện mới"
+            active_session = ChatSession(user_id=current_user.id, title=title)
+            db.add(active_session)
+            db.commit()
+            db.refresh(active_session)
+
+        # Lưu tin nhắn câu hỏi của user ngay lập tức
+        db.add(
+            ChatMessage(
+                session_id=active_session.id,
+                role="user",
+                content=payload.question.strip(),
+            )
+        )
+        if active_session.title == "Cuộc trò chuyện mới" and payload.question.strip():
+            active_session.title = payload.question.strip()[:80]
+        active_session.updated_at = datetime.now(timezone.utc)
+        db.commit()
+
+    def _event_stream() -> Generator[str, None, None]:
+        acc_text: List[str] = []
+        meta_snapshot: Dict[str, Any] = {}
+
+        for raw_chunk in stream_rag_answer(
             db,
             question=payload.question,
+            history=history,
             document_id=payload.document_id,
             linh_vuc=payload.linh_vuc,
             top_k=payload.top_k,
-        ),
+            as_of_date=payload.as_of_date,
+        ):
+            if active_session is not None and raw_chunk.startswith("data: "):
+                try:
+                    ev = json.loads(raw_chunk[6:].strip())
+                    ev_type = ev.get("type")
+                    if ev_type == "meta":
+                        ev["session_id"] = active_session.id
+                        ev["session_title"] = active_session.title
+                        meta_snapshot = ev
+                        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                        continue
+                    if ev_type == "token":
+                        acc_text.append(ev.get("text") or "")
+                    elif ev_type == "done":
+                        db.add(
+                            ChatMessage(
+                                session_id=active_session.id,
+                                role="assistant",
+                                content="".join(acc_text).strip(),
+                                citations=meta_snapshot.get("citations") or [],
+                                key_badges=meta_snapshot.get("key_badges") or [],
+                                match_terms=meta_snapshot.get("match_terms") or [],
+                                mode=meta_snapshot.get("mode"),
+                            )
+                        )
+                        active_session.updated_at = datetime.now(timezone.utc)
+                        db.commit()
+                except Exception:
+                    pass
+            yield raw_chunk
+
+    return StreamingResponse(
+        _event_stream(),
         media_type="text/event-stream",
     )
 
