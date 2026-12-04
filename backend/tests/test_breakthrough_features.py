@@ -143,6 +143,21 @@ def test_legal_form_templates_and_docx_nd30():
     assert "Độc lập - Tự do - Hạnh phúc" in full_txt
     assert "Nguyễn Văn Minh" in full_txt
     assert "Điều 41, Bộ luật Lao động 2019" in full_txt
+    # Kiểm chứng có nội dung quy định chi tiết chứ không chỉ tên điều khoản
+    assert "45 ngày" in full_txt and "02 tháng tiền lương" in full_txt
+
+    # Kiểm chứng lọc bỏ trích dẫn lạc lĩnh vực (vd. 'người giúp việc gia đình' không được lọt vào đơn thuê nhà)
+    rent_bytes, _ = generate_legal_form_docx(
+        "tranh_chap_thue_nha",
+        sender_name="Nguyễn Văn A",
+        verified_citations=[
+            {"citation": "Điều 172, Khoản 4 — Luật Nhà ở số 27/2023/QH15", "content": "Bên đơn phương chấm dứt hợp đồng thuê nhà phải báo trước ít nhất 30 ngày."},
+            {"citation": "Điều 12 — Nghị định 27/2014/NĐ-CP về lao động là người giúp việc gia đình", "content": "Nội dung giúp việc gia đình"},
+        ],
+    )
+    rent_txt = "\n".join(p.text for p in DocxDocument(io.BytesIO(rent_bytes)).paragraphs)
+    assert "báo trước ít nhất 30 ngày" in rent_txt
+    assert "người giúp việc gia đình" not in rent_txt
 
     # API test
     r_tpl = client.get("/api/tools/forms/templates")

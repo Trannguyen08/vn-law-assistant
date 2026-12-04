@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import io
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from docx import Document as DocxDocument
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt
+from sqlalchemy.orm import Session
+
+from app.models.db_models import Document, LegalNode
 
 FORM_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "khieu_nai_duoi_viec": {
@@ -18,8 +22,18 @@ FORM_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "domain": "Lao động",
         "default_recipient": "Ban Giám đốc Công ty / Thanh tra Sở Lao động - Thương binh và Xã hội",
         "default_legal_basis": [
-            "Bộ luật Lao động số 45/2019/QH14 (Điều 36, Điều 39, Điều 41, Điều 48)",
-            "Nghị định 145/2020/NĐ-CP quy định chi tiết và hướng dẫn thi hành một số điều của Bộ luật Lao động",
+            {
+                "citation": "Điều 36, Bộ luật Lao động số 45/2019/QH14 (Quyền đơn phương chấm dứt HĐLĐ của người sử dụng lao động)",
+                "content": "Người sử dụng lao động chỉ được đơn phương chấm dứt hợp đồng lao động khi có căn cứ luật định và phải báo trước ít nhất 45 ngày đối với hợp đồng không xác định thời hạn, ít nhất 30 ngày đối với hợp đồng xác định thời hạn từ 12 tháng đến 36 tháng.",
+            },
+            {
+                "citation": "Điều 41, Bộ luật Lao động số 45/2019/QH14 (Nghĩa vụ của người sử dụng lao động khi đơn phương chấm dứt HĐLĐ trái pháp luật)",
+                "content": "Phải nhận người lao động trở lại làm việc; trả tiền lương, đóng BHXH, BHYT, BHTN trong những ngày không được làm việc và trả thêm ít nhất 02 tháng tiền lương theo HĐLĐ. Trường hợp vi phạm thời hạn báo trước phải trả thêm một khoản tiền tương ứng với tiền lương theo hợp đồng trong những ngày không báo trước.",
+            },
+            {
+                "citation": "Điều 48, Bộ luật Lao động số 45/2019/QH14 (Trách nhiệm khi chấm dứt HĐLĐ)",
+                "content": "Trong thời hạn 14 ngày làm việc kể từ ngày chấm dứt HĐLĐ, hai bên có trách nhiệm thanh toán đầy đủ các khoản tiền có liên quan đến quyền lợi của mỗi bên; người sử dụng lao động có trách nhiệm hoàn thành thủ tục xác nhận thời gian đóng BHXH, BHTN và trả lại bản chính giấy tờ đã giữ của người lao động.",
+            },
         ],
         "default_requests": [
             "Hủy bỏ quyết định đơn phương chấm dứt hợp đồng lao động trái pháp luật hoặc thanh toán đủ các khoản bồi thường theo Điều 41 Bộ luật Lao động 2019.",
@@ -35,8 +49,18 @@ FORM_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "domain": "Nhà ở",
         "default_recipient": "Ông/Bà chủ cho thuê nhà và UBND phường/xã nơi có nhà cho thuê (hòa giải cơ sở)",
         "default_legal_basis": [
-            "Luật Nhà ở số 27/2023/QH15 (quy định về đơn phương chấm dứt thực hiện hợp đồng thuê nhà ở)",
-            "Bộ luật Dân sự số 91/2015/QH13 (Điều 328 về đặt cọc, Điều 428 về đơn phương chấm dứt thực hiện hợp đồng)",
+            {
+                "citation": "Điều 172, Luật Nhà ở số 27/2023/QH15 (Đơn phương chấm dứt thực hiện hợp đồng thuê nhà ở)",
+                "content": "Trong thời hạn thuê nhà ở theo thỏa thuận trong hợp đồng, bên cho thuê không được đơn phương chấm dứt hợp đồng và thu hồi nhà ở đang cho thuê, trừ trường hợp pháp luật quy định. Bên đơn phương chấm dứt hợp đồng thuê nhà ở phải thông báo bằng văn bản cho bên kia biết trước ít nhất 30 ngày, trừ trường hợp các bên có thỏa thuận khác; nếu vi phạm gây thiệt hại thì phải bồi thường theo quy định của pháp luật.",
+            },
+            {
+                "citation": "Điều 328, Bộ luật Dân sự số 91/2015/QH13 (Đặt cọc)",
+                "content": "Nếu bên nhận đặt cọc từ chối việc giao kết, thực hiện hợp đồng thì phải trả cho bên đặt cọc tài sản đặt cọc và một khoản tiền tương đương giá trị tài sản đặt cọc, trừ trường hợp có thỏa thuận khác.",
+            },
+            {
+                "citation": "Điều 428, Bộ luật Dân sự số 91/2015/QH13 (Đơn phương chấm dứt thực hiện hợp đồng)",
+                "content": "Bên đơn phương chấm dứt thực hiện hợp đồng phải thông báo ngay cho bên kia biết; nếu không thông báo mà gây thiệt hại thì phải bồi thường. Bên vi phạm nghĩa vụ gây thiệt hại phải bồi thường toàn bộ thiệt hại phát sinh cho bên bị vi phạm.",
+            },
         ],
         "default_requests": [
             "Chấm dứt ngay hành vi đơn phương buộc dọn ra khỏi nhà trái thỏa thuận hợp đồng và không báo trước đúng thời hạn luật định (ít nhất 30 ngày).",
@@ -51,8 +75,18 @@ FORM_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "domain": "Hôn nhân & Gia đình",
         "default_recipient": "Tòa án nhân dân quận/huyện nơi bị đơn cư trú, làm việc",
         "default_legal_basis": [
-            "Luật Hôn nhân và Gia đình số 52/2014/QH13 (Điều 51, Điều 56, Điều 59, Điều 81, Điều 82)",
-            "Bộ luật Tố tụng dân sự số 92/2015/QH13 (quy định về thẩm quyền và thủ tục khởi kiện vụ án hôn nhân gia đình)",
+            {
+                "citation": "Điều 56, Luật Hôn nhân và Gia đình số 52/2014/QH13 (Ly hôn theo yêu cầu của một bên)",
+                "content": "Khi vợ hoặc chồng yêu cầu ly hôn mà hòa giải tại Tòa án không thành thì Tòa án giải quyết cho ly hôn nếu có căn cứ về việc vợ, chồng có hành vi bạo lực gia đình hoặc vi phạm nghiêm trọng quyền, nghĩa vụ làm cho hôn nhân lâm vào tình trạng trầm trọng, đời sống chung không thể kéo dài, mục đích của hôn nhân không đạt được.",
+            },
+            {
+                "citation": "Điều 59, Luật Hôn nhân và Gia đình số 52/2014/QH13 (Nguyên tắc giải quyết tài sản của vợ chồng khi ly hôn)",
+                "content": "Tài sản chung của vợ chồng được chia đôi nhưng có tính đến hoàn cảnh gia đình, công sức đóng góp vào việc tạo lập, duy trì và phát triển khối tài sản chung, lỗi của mỗi bên và bảo vệ lợi ích chính đáng của vợ, con chưa thành niên.",
+            },
+            {
+                "citation": "Điều 81, Luật Hôn nhân và Gia đình số 52/2014/QH13 (Việc trông nom, chăm sóc, nuôi dưỡng, giáo dục con sau khi ly hôn)",
+                "content": "Vợ, chồng thỏa thuận về người trực tiếp nuôi con; nếu không thỏa thuận được thì Tòa án quyết định giao con cho một bên căn cứ vào quyền lợi về mọi mặt của con. Con dưới 36 tháng tuổi được giao cho mẹ trực tiếp nuôi (trừ trường hợp người mẹ không đủ điều kiện); con từ đủ 07 tuổi trở lên phải xem xét nguyện vọng của con.",
+            },
         ],
         "default_requests": [
             "Giải quyết cho tôi được ly hôn với người có thông tin nêu trên theo quy định pháp luật.",
@@ -68,9 +102,14 @@ FORM_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "domain": "Giao thông",
         "default_recipient": "Trưởng Công an / Thủ trưởng cơ quan đã ban hành Quyết định xử phạt vi phạm hành chính",
         "default_legal_basis": [
-            "Luật Khiếu nại số 02/2011/QH13 (Điều 7, Điều 8, Điều 9 về quyền và thời hiệu khiếu nại)",
-            "Luật Xử lý vi phạm hành chính số 15/2012/QH13 (sửa đổi, bổ sung năm 2020)",
-            "Nghị định 168/2024/NĐ-CP quy định xử phạt vi phạm hành chính về trật tự, an toàn giao thông đường bộ",
+            {
+                "citation": "Điều 7 & Điều 9, Luật Khiếu nại số 02/2011/QH13 (Quyền và thời hiệu khiếu nại)",
+                "content": "Công dân có quyền khiếu nại quyết định hành chính, hành vi hành chính khi có căn cứ cho rằng quyết định, hành vi đó là trái pháp luật, xâm phạm trực tiếp đến quyền, lợi ích hợp pháp của mình. Thời hiệu khiếu nại là 90 ngày kể từ ngày nhận được quyết định hành chính.",
+            },
+            {
+                "citation": "Nghị định số 168/2024/NĐ-CP (Xử phạt vi phạm hành chính về trật tự, an toàn giao thông đường bộ)",
+                "content": "Quy định cụ thể hành vi vi phạm, khung tiền phạt, hình thức xử phạt bổ sung và mức trừ điểm giấy phép lái xe; việc xử phạt phải đúng người, đúng hành vi, đúng thẩm quyền và có chứng cứ, hình ảnh hợp pháp.",
+            },
         ],
         "default_requests": [
             "Xem xét lại toàn bộ hồ sơ, hình ảnh/chứng cứ và căn cứ áp dụng mức xử phạt đối với quyết định xử phạt nêu trên.",
@@ -85,8 +124,14 @@ FORM_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "domain": "Dân sự",
         "default_recipient": "Tòa án nhân dân quận/huyện nơi bị đơn cư trú",
         "default_legal_basis": [
-            "Bộ luật Dân sự số 91/2015/QH13 (Điều 463, Điều 466 về nghĩa vụ trả nợ của bên vay, Điều 468 về lãi suất)",
-            "Bộ luật Tố tụng dân sự số 92/2015/QH13 (Điều 189 về hình thức, nội dung đơn khởi kiện)",
+            {
+                "citation": "Điều 463 & Điều 466, Bộ luật Dân sự số 91/2015/QH13 (Hợp đồng vay tài sản & Nghĩa vụ trả nợ của bên vay)",
+                "content": "Bên vay tài sản là tiền thì phải trả đủ tiền khi đến hạn. Trường hợp vay có lãi mà khi đến hạn bên vay không trả hoặc trả không đầy đủ thì phải trả lãi trên nợ gốc theo lãi suất thỏa thuận trong hợp đồng tương ứng với thời hạn vay mà đến hạn chưa trả và lãi trên nợ gốc quá hạn bằng 150% lãi suất vay theo hợp đồng.",
+            },
+            {
+                "citation": "Điều 468, Bộ luật Dân sự số 91/2015/QH13 (Lãi suất)",
+                "content": "Lãi suất vay do các bên thỏa thuận nhưng không được vượt quá 20%/năm của khoản tiền vay, trừ trường hợp luật khác có liên quan quy định khác.",
+            },
         ],
         "default_requests": [
             "Buộc bên vay hoàn trả đầy đủ số tiền gốc đã vay theo đúng thỏa thuận.",
@@ -128,6 +173,61 @@ def _set_run_font(run, size_pt: int = 13, bold: bool = False, italic: bool = Fal
     run.italic = italic
 
 
+def _lookup_article_content_from_db(db: Optional[Session], citation_label: str) -> str:
+    """Tra cứu nhanh nội dung thật của Điều luật từ PostgreSQL theo số hiệu & số Điều trong chuỗi trích dẫn."""
+    if db is None or not citation_label:
+        return ""
+    m_dieu = re.search(r"Điều\s+(\d+[a-z]?)", citation_label, re.IGNORECASE)
+    m_sh = re.search(r"\b(\d+/\d{4}/[A-ZĐ0-9\-]+)\b", citation_label, re.IGNORECASE)
+    if not m_dieu or not m_sh:
+        return ""
+    dieu_so = m_dieu.group(1).strip()
+    so_hieu = m_sh.group(1).strip()
+    doc = db.query(Document.id).filter(Document.so_hieu == so_hieu).first()
+    if not doc:
+        return ""
+    node = (
+        db.query(LegalNode)
+        .filter(LegalNode.document_id == doc[0], LegalNode.level == "dieu", LegalNode.so_thu_tu == dieu_so)
+        .first()
+    )
+    if not node:
+        return ""
+    kids = (
+        db.query(LegalNode.so_thu_tu, LegalNode.noi_dung)
+        .filter(LegalNode.parent_id == node.id, LegalNode.level == "khoan")
+        .order_by(LegalNode.thu_tu.asc())
+        .limit(4)
+        .all()
+    )
+    parts: List[str] = []
+    if node.tieu_de:
+        parts.append(f"{node.tieu_de.strip().rstrip('.')}.")
+    if node.noi_dung:
+        parts.append(node.noi_dung.strip())
+    for k_so, k_nd in kids:
+        if k_nd and k_nd.strip():
+            parts.append(f"{k_so}. {k_nd.strip()}")
+    full = re.sub(r"\s+", " ", " ".join(parts)).strip()
+    return (full[:520] + "...") if len(full) > 520 else full
+
+
+def _is_relevant_citation_for_template(tpl: Dict[str, Any], citation_text: str) -> bool:
+    """Lọc bỏ trích dẫn nhiễu lạc lĩnh vực (vd: không chèn 'người giúp việc gia đình' vào đơn thuê nhà)."""
+    low = (citation_text or "").lower()
+    domain_hints: Dict[str, Tuple[str, ...]] = {
+        "khieu_nai_duoi_viec": ("lao động", "45/2019/qh14", "145/2020", "bảo hiểm xã hội", "việc làm", "hợp đồng lao động"),
+        "tranh_chap_thue_nha": ("nhà ở", "27/2023/qh15", "65/2014/qh13", "dân sự", "91/2015/qh13", "đặt cọc", "thuê nhà", "bất động sản"),
+        "don_ly_hon": ("hôn nhân", "52/2014/qh13", "tố tụng dân sự", "92/2015/qh13", "ly hôn", "nuôi con"),
+        "khieu_nai_phat_giao_thong": ("giao thông", "168/2024", "100/2019", "khiếu nại", "xử lý vi phạm hành chính", "đường bộ"),
+        "khoi_kien_vay_no": ("dân sự", "91/2015/qh13", "tố tụng dân sự", "92/2015/qh13", "vay", "lãi suất"),
+    }
+    hints = domain_hints.get(tpl["id"])
+    if not hints:
+        return True
+    return any(h in low for h in hints)
+
+
 def generate_legal_form_docx(
     template_id: str,
     *,
@@ -139,7 +239,8 @@ def generate_legal_form_docx(
     location: str = "TP. Hồ Chí Minh",
     incident_summary: str = "",
     custom_requests: Optional[List[str]] = None,
-    verified_citations: Optional[List[str]] = None,
+    verified_citations: Optional[List[Any]] = None,
+    db: Optional[Session] = None,
 ) -> Tuple[bytes, str]:
     """Sinh file Word .DOCX chuẩn thể thức văn bản hành chính theo Nghị định 30/2020/NĐ-CP."""
     tpl = FORM_TEMPLATES.get(template_id)
@@ -225,17 +326,49 @@ def generate_legal_form_docx(
     )
     _set_run_font(p_body.add_run(summary_txt), size_pt=13)
 
-    # 7. Căn cứ pháp lý (kết hợp căn cứ chuẩn + trích dẫn xác thực từ RAG)
+    # 7. Căn cứ pháp lý (Ghi rõ tên Điều/Luật KÈM NỘI DUNG QUY ĐỊNH cụ thể, lọc bỏ trích dẫn lạc lĩnh vực)
     p_h3 = doc.add_paragraph()
     p_h3.paragraph_format.space_before = Pt(8)
     p_h3.paragraph_format.space_after = Pt(4)
     _set_run_font(p_h3.add_run("III. CĂN CỨ PHÁP LÝ ÁP DỤNG"), size_pt=13, bold=True)
 
-    basis_list = list(dict.fromkeys([*(verified_citations or []), *tpl["default_legal_basis"]]))
-    for b in basis_list[:6]:
+    basis_entries: List[Dict[str, str]] = []
+    seen_cites: set[str] = set()
+
+    for item in (verified_citations or []):
+        if isinstance(item, dict):
+            c_title = (item.get("citation") or "").strip()
+            c_body = re.sub(r"\s+", " ", (item.get("content") or item.get("snippet") or "").strip())
+        else:
+            c_title = str(item or "").strip()
+            c_body = ""
+        if not c_title or not _is_relevant_citation_for_template(tpl, c_title):
+            continue
+        if not c_body:
+            c_body = _lookup_article_content_from_db(db, c_title)
+        if len(c_body) > 520:
+            c_body = c_body[:520].rstrip() + "..."
+        key = c_title.lower()
+        if key not in seen_cites:
+            seen_cites.add(key)
+            basis_entries.append({"citation": c_title, "content": c_body})
+
+    for def_item in tpl["default_legal_basis"]:
+        c_title = def_item["citation"] if isinstance(def_item, dict) else str(def_item)
+        c_body = def_item.get("content", "") if isinstance(def_item, dict) else ""
+        key = c_title.lower()
+        if key not in seen_cites:
+            seen_cites.add(key)
+            basis_entries.append({"citation": c_title, "content": c_body})
+
+    for idx_b, entry in enumerate(basis_entries[:5], start=1):
         p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(3)
-        _set_run_font(p.add_run(f"- {b}"), size_pt=13)
+        p.paragraph_format.space_after = Pt(5)
+        p.paragraph_format.line_spacing = 1.2
+        _set_run_font(p.add_run(f"{idx_b}. {entry['citation']}"), size_pt=13, bold=True)
+        if entry.get("content"):
+            _set_run_font(p.add_run(": "), size_pt=13, bold=True)
+            _set_run_font(p.add_run(entry["content"]), size_pt=13, bold=False)
 
     # 8. Yêu cầu giải quyết
     p_h4 = doc.add_paragraph()

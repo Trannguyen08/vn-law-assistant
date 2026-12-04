@@ -1,13 +1,18 @@
 import { Download, FileSignature, Loader2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+interface FormBasisItem {
+  citation: string
+  content?: string
+}
+
 interface FormTemplate {
   id: string
   title: string
   short_name: string
   domain: string
   default_recipient: string
-  default_legal_basis: string[]
+  default_legal_basis: (string | FormBasisItem)[]
   default_requests: string[]
 }
 
@@ -16,7 +21,7 @@ interface LegalFormModalProps {
   onClose: () => void
   initialTemplateId?: string
   initialIncident?: string
-  verifiedCitations?: string[]
+  verifiedCitations?: (string | FormBasisItem)[]
 }
 
 export default function LegalFormModal({
@@ -230,13 +235,18 @@ export default function LegalFormModal({
           </div>
 
           {activeTpl && (
-            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1">
-              <div className="font-semibold">Căn cứ pháp lý sẽ tự động chèn vào đơn:</div>
-              {Array.from(new Set([...verifiedCitations, ...activeTpl.default_legal_basis]))
-                .slice(0, 4)
-                .map((c, idx) => (
-                  <div key={idx}>• {c}</div>
-                ))}
+            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1.5">
+              <div className="font-semibold">Căn cứ pháp lý (kèm nội dung quy định) sẽ tự động chèn vào đơn:</div>
+              {activeTpl.default_legal_basis.slice(0, 3).map((b, idx) => {
+                const title = typeof b === 'string' ? b : b.citation
+                const body = typeof b === 'string' ? '' : b.content || ''
+                return (
+                  <div key={idx} className="leading-relaxed">
+                    <span className="font-semibold">• {title}</span>
+                    {body && <span className="text-blue-800/90">: {body.slice(0, 150)}...</span>}
+                  </div>
+                )
+              })}
             </div>
           )}
 

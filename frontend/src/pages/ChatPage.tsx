@@ -620,7 +620,7 @@ export default function ChatPage() {
     open: boolean
     templateId?: string
     incident?: string
-    citations?: string[]
+    citations?: { citation: string; content?: string }[]
   }>({ open: false })
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [viewer, setViewer] = useState<ViewerState | null>(null)
@@ -1659,7 +1659,10 @@ export default function ChatPage() {
                                           open: true,
                                           templateId: tpl,
                                           incident: m.question || '',
-                                          citations: (m.citations || []).slice(0, 4).map((c) => c.citation),
+                                          citations: (m.citations || []).slice(0, 4).map((c) => ({
+                                            citation: c.citation,
+                                            content: c.snippet || '',
+                                          })),
                                         })
                                       }}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition"

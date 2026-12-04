@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -102,7 +102,7 @@ class LegalFormGenerateRequest(BaseModel):
     location: str = "TP. Hồ Chí Minh"
     incident_summary: str = ""
     custom_requests: Optional[List[str]] = None
-    verified_citations: Optional[List[str]] = None
+    verified_citations: Optional[List[Any]] = None
 
 
 @router.get("/forms/templates")
@@ -111,7 +111,7 @@ def get_form_templates():
 
 
 @router.post("/forms/generate")
-def generate_form_docx_endpoint(payload: LegalFormGenerateRequest):
+def generate_form_docx_endpoint(payload: LegalFormGenerateRequest, db: Session = Depends(get_db)):
     try:
         docx_bytes, filename = generate_legal_form_docx(
             payload.template_id,
@@ -124,6 +124,7 @@ def generate_form_docx_endpoint(payload: LegalFormGenerateRequest):
             incident_summary=payload.incident_summary,
             custom_requests=payload.custom_requests,
             verified_citations=payload.verified_citations,
+            db=db,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
