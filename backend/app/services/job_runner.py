@@ -51,10 +51,41 @@ class JobManager:
             if not self.scheduler.running:
                 self.scheduler = BackgroundScheduler(timezone="Asia/Ho_Chi_Minh")
                 self.scheduler.start()
+            # Tự động đồng bộ Dự thảo & kiểm tra chuyển trạng thái khi được thông qua mỗi 12 giờ (06:00 & 18:00)
+            if settings.app_env != "test":
+                try:
+                    if not self.scheduler.get_job("auto_sync_drafts"):
+                        self.scheduler.add_job(
+                            self._run_auto_sync_drafts,
+                            trigger=CronTrigger(hour="6,18", minute="0"),
+                            id="auto_sync_drafts",
+                            replace_existing=True,
+                        )
+                        logger.info("Đã kích hoạt lịch tự động đồng bộ Dự thảo VBQPPL (06:00 & 18:00 hàng ngày).")
+                except Exception as exc:
+                    logger.warning("Không thể đăng ký lịch đồng bộ dự thảo: %s", exc)
             self._started = True
         from app.services.error_recovery_worker import error_recovery_worker
 
         error_recovery_worker.start()
+
+    def _run_auto_sync_drafts(self) -> None:
+        """Tác vụ định kỳ tự động cập nhật Dự thảo và nâng cấp thành văn bản chính thức khi được thông qua."""
+        db = SessionLocal()
+        try:
+            from app.services.draft_lifecycle_service import sync_drafts_from_portal
+
+            res = sync_drafts_from_portal(db, limit=25, max_pages=2)
+            logger.info(
+                "Auto-sync Dự thảo hoàn tất: tạo mới=%d, cập nhật=%d, thông qua=%d",
+                res.get("created", 0),
+                res.get("updated", 0),
+                res.get("promoted_count", 0),
+            )
+        except Exception as exc:
+            logger.warning("Auto-sync Dự thảo gặp lỗi: %s", exc)
+        finally:
+            db.close()
 
     def shutdown(self) -> None:
         from app.services.error_recovery_worker import error_recovery_worker

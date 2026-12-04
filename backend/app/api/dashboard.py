@@ -8,7 +8,7 @@ from app.core.auth import verify_admin_token
 from app.core.config import settings
 from app.core.database import get_db
 from app.crawlers.registry import get_source, list_sources
-from app.models.db_models import CatalogItem, Chunk, CrawlJob, Document, ExportHistory, Label, LegalNode
+from app.models.db_models import CatalogItem, ChatFeedback, Chunk, CrawlJob, Document, ExportHistory, Label, LegalNode, QueryAuditLog
 from app.models.schemas import SettingsUpdate
 
 router = APIRouter(prefix="/api", tags=["Dashboard & Settings"], dependencies=[Depends(verify_admin_token)])
@@ -92,6 +92,71 @@ def dashboard_summary(check_sources: bool = False, db: Session = Depends(get_db)
             for j in recent_jobs
         ],
         "sources": sources_info,
+    }
+
+
+@router.get("/admin/observability")
+def admin_observability(db: Session = Depends(get_db)):
+    """Thống kê giám sát chất lượng RAG, bảo mật (PII/Injection) và phản hồi 👍/👎 của người dùng (Plan 4)."""
+    total_queries = int(db.query(func.count(QueryAuditLog.id)).scalar() or 0)
+    out_of_scope_cnt = int(
+        db.query(func.count(QueryAuditLog.id)).filter(QueryAuditLog.is_out_of_scope.is_(True)).scalar() or 0
+    )
+    pii_cnt = int(
+        db.query(func.count(QueryAuditLog.id)).filter(QueryAuditLog.pii_redacted.is_(True)).scalar() or 0
+    )
+    blocked_cnt = int(
+        db.query(func.count(QueryAuditLog.id)).filter(QueryAuditLog.blocked_injection.is_(True)).scalar() or 0
+    )
+
+    lat_rows = [
+        float(r[0])
+        for r in db.query(QueryAuditLog.latency_ms)
+        .filter(QueryAuditLog.latency_ms > 0)
+        .order_by(QueryAuditLog.id.desc())
+        .limit(500)
+        .all()
+    ]
+    avg_latency_ms = round(sum(lat_rows) / len(lat_rows), 1) if lat_rows else 0.0
+    sorted_lat = sorted(lat_rows)
+    p95_latency_ms = round(sorted_lat[int(len(sorted_lat) * 0.95)], 1) if sorted_lat else 0.0
+
+    up_cnt = int(db.query(func.count(ChatFeedback.id)).filter(ChatFeedback.rating == "up").scalar() or 0)
+    down_cnt = int(db.query(func.count(ChatFeedback.id)).filter(ChatFeedback.rating == "down").scalar() or 0)
+    recent_negative = (
+        db.query(ChatFeedback)
+        .filter(ChatFeedback.rating == "down")
+        .order_by(ChatFeedback.id.desc())
+        .limit(15)
+        .all()
+    )
+
+    return {
+        "queries": {
+            "total": total_queries,
+            "avg_latency_ms": avg_latency_ms,
+            "p95_latency_ms": p95_latency_ms,
+            "out_of_scope_count": out_of_scope_cnt,
+            "out_of_scope_rate": round(out_of_scope_cnt / total_queries, 4) if total_queries else 0.0,
+            "pii_redacted_count": pii_cnt,
+            "blocked_injection_count": blocked_cnt,
+        },
+        "feedback": {
+            "up": up_cnt,
+            "down": down_cnt,
+            "total": up_cnt + down_cnt,
+            "satisfaction_rate": round(up_cnt / (up_cnt + down_cnt), 4) if (up_cnt + down_cnt) else 1.0,
+            "recent_negative": [
+                {
+                    "id": f.id,
+                    "question": f.question,
+                    "reason": f.reason,
+                    "comment": f.comment,
+                    "created_at": f.created_at,
+                }
+                for f in recent_negative
+            ],
+        },
     }
 
 

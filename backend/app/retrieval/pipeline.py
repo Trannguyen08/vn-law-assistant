@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -17,6 +19,23 @@ logger = logging.getLogger(__name__)
 def _is_expired_status(status: Optional[str]) -> bool:
     low = (status or "").strip().lower()
     return low == "hết hiệu lực" or low.startswith("hết hiệu lực toàn bộ")
+
+
+_DRAFT_QUERY_CUES = (
+    "dự thảo", "dự kiến", "đề xuất", "đang lấy ý kiến", "sắp ban hành",
+    "dự án luật", "dự án nghị định", "sửa đổi mới", "quy định mới dự kiến",
+)
+
+
+def _is_draft_query(question: str) -> bool:
+    low = (question or "").strip().lower()
+    return any(cue in low for cue in _DRAFT_QUERY_CUES)
+
+
+def _is_draft_candidate(item: Dict[str, Any]) -> bool:
+    loai = (item.get("loai_van_ban") or "").strip().lower()
+    st = (item.get("tinh_trang_hieu_luc") or "").strip().lower()
+    return loai == "dự thảo" or st.startswith("dự thảo")
 
 
 def _deduplicate_by_article(hits: List[Dict[str, Any]], max_per_article: int = 3) -> List[Dict[str, Any]]:
@@ -47,6 +66,36 @@ def _deduplicate_by_article(hits: List[Dict[str, Any]], max_per_article: int = 3
             seen_clause.add(c_key)
         unique.append(h)
     return unique
+
+
+def _split_compound_question(question: str) -> List[str]:
+    """Tách câu hỏi ghép 2 ý độc lập (vd: 'Ly hôn thì con nhỏ ai được quyền nuôi và chia tài sản thế nào?')
+    thành 2 truy vấn con giữ chung ngữ cảnh đầu câu để đảm bảo cả 2 ý đều được truy xuất cân bằng ở mọi lĩnh vực.
+    """
+    q = (question or "").strip()
+    if len(q) < 20 or " và " not in q.lower():
+        return []
+    # Không tách các cụm danh từ cố định chứa 'và' (vd: 'Hôn nhân và Gia đình', 'xe máy và ô tô', 'nam và nữ', 'quyền và nghĩa vụ')
+    fixed_pairs = re.compile(
+        r"(?:hôn nhân và gia đình|xe máy và ô tô|ô tô và xe máy|nam và nữ|quyền và nghĩa vụ|"
+        r"quyền và nhiệm vụ|đất ở và đất|trách nhiệm và quyền|bồi thường và hỗ trợ|sửa đổi và bổ sung|"
+        r"đầu tư và kinh doanh|thành lập và quản lý|vợ và chồng)",
+        re.IGNORECASE,
+    )
+    if fixed_pairs.search(q):
+        return []
+    parts = re.split(r"\s+và\s+", q, maxsplit=1, flags=re.IGNORECASE)
+    if len(parts) != 2:
+        return []
+    left, right = parts[0].strip(), parts[1].strip()
+    if len(left.split()) < 3 or len(right.split()) < 3:
+        return []
+    # Giữ phần bối cảnh đầu câu trước từ 'thì' / ',' nếu có (vd: 'Ly hôn thì ...')
+    prefix_m = re.match(r"^([^,?]+?(?:\bthì\b|\bkhi\b|,)\s+)", left, re.IGNORECASE)
+    prefix = prefix_m.group(1) if prefix_m else ""
+    q1 = left
+    q2 = f"{prefix}{right}" if (prefix and prefix.lower() not in right.lower()) else right
+    return [q1, q2]
 
 
 class SemanticRetrievalPipeline:
@@ -187,6 +236,80 @@ class SemanticRetrievalPipeline:
         t1 = time.perf_counter()
         rerank_input_k = int(self.config.reranker.get("input_top_k", 12))
         final_k = int(top_k or self.config.reranker.get("output_top_k", 5))
+        # Nếu là câu hỏi kép (2 ý độc lập nối bằng 'và') -> chạy tìm kiếm SONG SONG cho 2 vế rồi trộn vòng tròn!
+        sub_qs = _split_compound_question(question)
+        if len(sub_qs) == 2 and not document_id:
+            from app.core.database import SessionLocal
+
+            qu = self._get_query_understander()
+
+            def _search_subquery(sq: str) -> List[Dict[str, Any]]:
+                sq_queries = [sq]
+                if qu is not None:
+                    sq_info = qu.understand(sq, history=None, explicit_domain=effective_domain)
+                    sq_queries = sq_info.get("search_queries") or [sq]
+                sub_db = SessionLocal()
+                try:
+                    sq_cands = self.hybrid.search_multi_queries(
+                        sub_db,
+                        queries=sq_queries,
+                        top_k=max(rerank_input_k * 2, 20),
+                        document_id=None,
+                        linh_vuc=effective_domain or linh_vuc,
+                    )
+                finally:
+                    sub_db.close()
+                if not as_of_date:
+                    sq_active = [c for c in sq_cands if not _is_expired_status(c.get("tinh_trang_hieu_luc"))]
+                    if len(sq_active) >= 2:
+                        sq_cands = sq_active
+                return _deduplicate_by_article(sq_cands, max_per_article=1)[:rerank_input_k]
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                sub_cands_list = list(pool.map(_search_subquery, sub_qs))
+            timings["search_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
+
+            t2_sub = time.perf_counter()
+            reranker_obj = self._get_reranker()
+            sub_results: List[List[Dict[str, Any]]] = []
+            for sq, sq_cands in zip(sub_qs, sub_cands_list):
+                if reranker_obj is not None and sq_cands:
+                    sq_cands = reranker_obj.rerank(sq, sq_cands[:rerank_input_k], top_k=4)
+                sub_results.append(sq_cands[:4])
+            timings["rerank_ms"] = round((time.perf_counter() - t2_sub) * 1000.0, 2)
+
+            # Trộn vòng tròn (round-robin) đảm bảo CẢ 2 Ý đều có mặt trong top kết quả!
+            merged_sub: List[Dict[str, Any]] = []
+            seen_cids: set[int] = set()
+            for idx_r in range(4):
+                for lst in sub_results:
+                    if idx_r < len(lst):
+                        item = lst[idx_r]
+                        cid = int(item.get("chunk_id") or 0)
+                        if cid not in seen_cids:
+                            seen_cids.add(cid)
+                            merged_sub.append(item)
+            if merged_sub:
+                final_k = max(final_k, 6)
+                t3 = time.perf_counter()
+                warnings: List[str] = []
+                related_docs: List[Dict[str, Any]] = []
+                if self.use_legal_rules:
+                    post = self._get_legal_postprocessor()
+                    if post is not None:
+                        merged_sub, warnings, related_docs = post.process_with_relations(
+                            db, merged_sub[:final_k], as_of_date=as_of_date
+                        )
+                timings["postprocess_ms"] = round((time.perf_counter() - t3) * 1000.0, 2)
+                timings["total_retrieval_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
+                return {
+                    "hits": merged_sub[:final_k],
+                    "query_info": qu_info,
+                    "warnings": warnings,
+                    "related_documents": related_docs,
+                    "timings_ms": timings,
+                }
+
         # Lấy dư rộng hơn (60+) trước khi lọc văn bản hết hiệu lực & khử trùng theo Khoản
         raw_fetch_k = max(rerank_input_k * 5, final_k * 8, 60) if self.use_reranker else max(final_k * 4, 30)
 
@@ -237,6 +360,14 @@ class SemanticRetrievalPipeline:
             active_candidates = [c for c in candidates if not _is_expired_status(c.get("tinh_trang_hieu_luc"))]
             if len(active_candidates) >= final_k:
                 candidates = active_candidates
+
+        # Xử lý thông minh cho văn bản 'Dự thảo':
+        # - Câu hỏi thường: ưu tiên văn bản chính thức đã ban hành (chỉ fallback sang Dự thảo nếu không có luật chính thức phù hợp).
+        # - Câu hỏi về dự thảo / dự kiến / đề xuất: cho phép rà soát đầy đủ trên cả tập Dự thảo!
+        if not _is_draft_query(question) and not document_id:
+            official_only = [c for c in candidates if not _is_draft_candidate(c)]
+            if len(official_only) >= 2:
+                candidates = official_only
 
         # Khử trùng theo (document_id, dieu, khoan) trước khi đưa vào Reranker
         candidates = _deduplicate_by_article(candidates, max_per_article=3)

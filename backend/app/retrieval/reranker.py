@@ -36,8 +36,9 @@ class CrossEncoderReranker:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
-            logger.info("Đang nạp reranker %s trên %s...", self.model_name, self._device)
-            self._model = CrossEncoder(self.model_name, device=self._device)
+            max_len = int(self.config.reranker.get("max_length", 256))
+            logger.info("Đang nạp reranker %s trên %s (max_length=%d)...", self.model_name, self._device, max_len)
+            self._model = CrossEncoder(self.model_name, device=self._device, max_length=max_len)
 
     def rerank(
         self,

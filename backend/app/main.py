@@ -54,6 +54,12 @@ async def lifespan(_app: FastAPI):
         db.close()
     job_manager.start()
     threading.Thread(target=_warmup_semantic_retrieval, name="retrieval-warmup", daemon=True).start()
+    try:
+        from app.services.official_pdf_service import prewarm_ocr_engine_async
+
+        prewarm_ocr_engine_async()
+    except Exception:
+        pass
     yield
     job_manager.shutdown()
 

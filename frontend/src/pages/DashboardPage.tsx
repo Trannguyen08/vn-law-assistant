@@ -13,14 +13,18 @@ import {
   YAxis,
 } from 'recharts'
 import {
+  Activity,
   BookOpen,
   CheckCircle2,
   Database,
   FileText,
+  Lock,
   PlayCircle,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
   Tag,
+  ThumbsUp,
 } from 'lucide-react'
 import { apiFetch } from '../api/client'
 
@@ -28,6 +32,7 @@ const COLORS = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'
 
 export default function DashboardPage() {
   const [data, setData] = useState<any>(null)
+  const [obs, setObs] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [seeding, setSeeding] = useState(false)
   const [error, setError] = useState('')
@@ -37,8 +42,12 @@ export default function DashboardPage() {
     setLoading(true)
     setError('')
     try {
-      const res = await apiFetch(`/api/dashboard/summary?check_sources=${checkSources}`)
+      const [res, obsRes] = await Promise.all([
+        apiFetch(`/api/dashboard/summary?check_sources=${checkSources}`),
+        apiFetch('/api/admin/observability').catch(() => null),
+      ])
       setData(res)
+      if (obsRes) setObs(obsRes)
     } catch (e: any) {
       setError(e.message)
     } finally {
@@ -268,6 +277,108 @@ export default function DashboardPage() {
           )}
         </div>
       </div>
+
+      {/* Plan 4: Giám sát chất lượng RAG, Bảo mật (PII/Injection) & Phản hồi người dùng */}
+      {obs && (
+        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold text-slate-900 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-blue-600" />
+                Giám sát RAG, Bảo mật (NĐ 13/2023) & Phản hồi người dùng
+              </h2>
+              <p className="text-xs text-slate-500">
+                Audit log không lưu dữ liệu cá nhân (PII) • Theo dõi độ trễ, tỷ lệ hài lòng và chống tấn công prompt
+              </p>
+            </div>
+            <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
+              Tổng lượt hỏi: {obs.queries?.total ?? 0}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Độ trễ TB / P95</span>
+                <Activity className="w-4 h-4 text-blue-600" />
+              </div>
+              <div className="mt-1.5 text-lg font-bold text-slate-900">
+                {obs.queries?.avg_latency_ms ?? 0} ms / {obs.queries?.p95_latency_ms ?? 0} ms
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Ngoài phạm vi: {obs.queries?.out_of_scope_rate ?? 0}%
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200">
+              <div className="flex items-center justify-between text-xs text-blue-900">
+                <span>Đã ẩn PII tự động</span>
+                <Lock className="w-4 h-4 text-blue-700" />
+              </div>
+              <div className="mt-1.5 text-lg font-bold text-blue-950">
+                {obs.queries?.pii_redacted_count ?? 0} lượt
+              </div>
+              <div className="text-[11px] text-blue-700 mt-0.5">CCCD / SĐT / Email / STK / Biển số</div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-red-50/70 border border-red-200">
+              <div className="flex items-center justify-between text-xs text-red-900">
+                <span>Chặn Prompt Injection</span>
+                <ShieldAlert className="w-4 h-4 text-red-600" />
+              </div>
+              <div className="mt-1.5 text-lg font-bold text-red-950">
+                {obs.queries?.blocked_injection_count ?? 0} lượt
+              </div>
+              <div className="text-[11px] text-red-700 mt-0.5">Bảo vệ system prompt & API key</div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200">
+              <div className="flex items-center justify-between text-xs text-amber-900">
+                <span>Tỷ lệ hài lòng (👍 / 👎)</span>
+                <ThumbsUp className="w-4 h-4 text-amber-700" />
+              </div>
+              <div className="mt-1.5 text-lg font-bold text-slate-900">
+                {obs.feedback?.satisfaction_rate != null ? `${obs.feedback.satisfaction_rate}%` : 'Chưa có'}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                👍 {obs.feedback?.up ?? 0} • 👎 {obs.feedback?.down ?? 0} (Tổng {obs.feedback?.total ?? 0})
+              </div>
+            </div>
+          </div>
+
+          {(obs.feedback?.recent_negative || []).length > 0 && (
+            <div className="pt-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 mb-2">
+                Phản hồi chưa hài lòng gần nhất (cần rà soát)
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-slate-500 border-b border-slate-200">
+                      <th className="py-2 pr-3">Câu hỏi</th>
+                      <th className="py-2 pr-3">Lý do</th>
+                      <th className="py-2">Ghi chú</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {obs.feedback.recent_negative.map((fb: any) => (
+                      <tr key={fb.id}>
+                        <td className="py-2 pr-3 font-medium text-slate-800 max-w-md truncate">{fb.question}</td>
+                        <td className="py-2 pr-3">
+                          <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 font-medium">
+                            {fb.reason || 'other'}
+                          </span>
+                        </td>
+                        <td className="py-2 text-slate-600">{fb.comment || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, Generator, List, Optional, Tuple
 
@@ -26,9 +27,100 @@ DISCLAIMER = "Thông tin chỉ mang tính tham khảo, không thay thế tư v�
 
 OUT_OF_SCOPE_MSG = (
     "Xin lỗi, tôi không tìm thấy căn cứ pháp lý phù hợp trong cơ sở dữ liệu văn bản luật hiện có "
-    "để trả lời câu hỏi này. Bạn vui lòng thử diễn đạt lại câu hỏi, kiểm tra bộ lọc lĩnh vực, "
-    "hoặc crawl thêm văn bản liên quan trong trang Quản trị."
+    "để trả lời câu hỏi này. Hệ thống chỉ hỗ trợ tra cứu và giải đáp quy định pháp luật Việt Nam."
 )
+
+RE_NON_LEGAL_TOPIC = re.compile(
+    r"(?:công\s+thức\s+nấu|cách\s+nấu\s+(?:phở|bún|cơm|canh|món)|cách\s+làm\s+món|"
+    r"kể\s+chuyện\s+cười|dự\s+báo\s+thời\s+tiết|xem\s+bói|tử\s+vi\s+hôm\s+nay|"
+    r"viết\s+code\s+python|viết\s+chương\s+trình|giải\s+phương\s+trình\s+toán)",
+    re.IGNORECASE,
+)
+RE_LEGAL_INTENT = re.compile(
+    r"(?:luật|nghị\s+định|thông\s+tư|quy\s+định|xử\s+phạt|mức\s+phạt|phạt\s+tiền|"
+    r"vi\s+phạm|hợp\s+đồng|quyền\s+lợi|bồi\s+thường|khiếu\s+nại|khởi\s+kiện|tòa\s+án|"
+    r"thuế|bảo\s+hiểm|an\s+toàn\s+thực\s+phẩm|vệ\s+sinh\s+thực\s+phẩm|kinh\s+doanh|giấy\s+phép)",
+    re.IGNORECASE,
+)
+
+
+# --- Cache nhẹ trong RAM (Ý 3: loại bỏ COUNT(*) 198k dòng & query trạng thái lặp mỗi request) ---
+_CACHE_LOCK = threading.Lock()
+_HAS_CHUNKS_CACHE: Tuple[Optional[bool], float] = (None, 0.0)
+_DOC_STATUS_CACHE: Dict[int, Tuple[str, float]] = {}
+_DOC_STATUS_TTL_SEC = 300.0
+_HAS_CHUNKS_TTL_SEC = 60.0
+
+
+def invalidate_doc_status_cache(doc_id: Optional[int] = None) -> None:
+    """Xóa cache trạng thái hiệu lực khi Admin cập nhật văn bản."""
+    global _HAS_CHUNKS_CACHE
+    with _CACHE_LOCK:
+        _HAS_CHUNKS_CACHE = (None, 0.0)
+        if doc_id is None:
+            _DOC_STATUS_CACHE.clear()
+        else:
+            _DOC_STATUS_CACHE.pop(int(doc_id), None)
+
+
+def _has_indexed_chunks(db: Session) -> bool:
+    """Kiểm tra nhanh có chunk nào trong DB không (LIMIT 1 + cache 60s thay vì COUNT(*) 198k dòng)."""
+    global _HAS_CHUNKS_CACHE
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        val, ts = _HAS_CHUNKS_CACHE
+        if val is not None and (now - ts) < _HAS_CHUNKS_TTL_SEC:
+            return val
+    exists = db.query(Chunk.id).limit(1).first() is not None
+    with _CACHE_LOCK:
+        _HAS_CHUNKS_CACHE = (exists, now)
+    return exists
+
+
+def _get_doc_statuses_cached(db: Session, doc_ids: List[int]) -> Dict[int, str]:
+    """Đọc `tinh_trang_hieu_luc` từ RAM cache (TTL 5 phút), chỉ query PostgreSQL cho ID chưa cache."""
+    now = time.monotonic()
+    result: Dict[int, str] = {}
+    missing: List[int] = []
+    with _CACHE_LOCK:
+        for did in doc_ids:
+            entry = _DOC_STATUS_CACHE.get(did)
+            if entry is not None and (now - entry[1]) < _DOC_STATUS_TTL_SEC:
+                result[did] = entry[0]
+            else:
+                missing.append(did)
+    if missing:
+        rows = db.query(Document.id, Document.tinh_trang_hieu_luc).filter(Document.id.in_(missing)).all()
+        with _CACHE_LOCK:
+            for did, status in rows:
+                st = str(status or "")
+                _DOC_STATUS_CACHE[int(did)] = (st, now)
+                result[int(did)] = st
+    return result
+
+
+def _is_short_direct_question(question: str) -> bool:
+    """
+    Nhận diện câu hỏi tra cứu ngắn, trực diện (<= 18 từ, 1 vế đơn, không phải tình huống dài nhiều câu)
+    để dùng model Gemini nhẹ hơn (giảm thinking latency), vẫn giữ nguyên 100% ngữ cảnh pháp lý.
+    Câu hỏi trung bình / dài / phức hợp giữ nguyên model chính.
+    """
+    q = (question or "").strip()
+    words = q.split()
+    if len(words) > 18:
+        return False
+    if " và " in q.lower():
+        return False
+    if q.count(",") > 1 or q.count(".") > 1:
+        return False
+    return True
+
+
+def _is_obviously_out_of_scope(question: str) -> bool:
+    q = (question or "").strip()
+    if not q:
+        return True
+    return bool(RE_NON_LEGAL_TOPIC.search(q) and not RE_LEGAL_INTENT.search(q))
 
 # Regex nhận diện các con số/mốc pháp lý quan trọng để highlight nổi bật
 RE_KEY_LEGAL_FACTS = re.compile(
@@ -112,9 +204,16 @@ def _infer_issuer(so_hieu: Optional[str], doc_name: Optional[str]) -> str:
 
 def _format_hits_to_citations(hits: List[Dict[str, Any]], keywords: List[str]) -> List[Dict[str, Any]]:
     citations = []
+    seen_doc_article: set[Tuple[Any, str]] = set()
     for h in hits:
         dieu_m = re.search(r"Điều\s+(\d+[a-z]?)", h.get("citation") or "")
         dieu_so = h.get("dieu") or (dieu_m.group(1) if dieu_m else None)
+        # Loại trùng thẻ trích dẫn cùng (document_id, dieu_so) để không hiển thị 2 mục trùng nội dung & trùng highlight
+        if dieu_so:
+            dedup_key = (h.get("document_id"), str(dieu_so).strip().lower())
+            if dedup_key in seen_doc_article:
+                continue
+            seen_doc_article.add(dedup_key)
         key_lines = _extract_best_sentences(h.get("content") or "", keywords, max_sentences=2)
         citations.append({
             "chunk_id": h["chunk_id"],
@@ -148,6 +247,14 @@ def retrieve_citations_with_meta(
     as_of_date: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Truy xuất các đoạn luật liên quan theo cấu hình `semantic` hoặc `legacy` (giữ code cũ để rollback)."""
+    if _is_obviously_out_of_scope(question):
+        return [], {
+            "retrieval_mode": "out_of_scope_guard",
+            "query_info": {"original_question": question},
+            "warnings": [],
+            "related_documents": [],
+            "timings_ms": {"total_retrieval_ms": 0.1},
+        }
     rcfg = get_retrieval_config()
     keywords = extract_query_keywords(question)
     use_semantic = (rcfg.mode or "semantic").lower() == "semantic" and settings.app_env != "test"
@@ -167,6 +274,18 @@ def retrieve_citations_with_meta(
                 as_of_date=as_of_date,
             )
             citations = _format_hits_to_citations(res["hits"], keywords)
+            # Lọc bỏ các văn bản vừa được cập nhật 'Hết hiệu lực' trong DB (dùng RAM cache TTL 5 phút — Ý 3)
+            if citations and not document_id:
+                c_doc_ids = list({int(c["document_id"]) for c in citations if c.get("document_id") is not None})
+                live_statuses = _get_doc_statuses_cached(db, c_doc_ids)
+                q_low = (question or "").lower()
+                filtered = [
+                    c for c in citations
+                    if (live_statuses.get(int(c["document_id"])) or "").strip().lower() != "hết hiệu lực"
+                    or (c.get("so_hieu") and str(c["so_hieu"]).lower() in q_low)
+                ]
+                if filtered:
+                    citations = filtered
             return citations, {
                 "retrieval_mode": "semantic",
                 "query_info": res.get("query_info") or {},
@@ -476,14 +595,18 @@ GROUNDED_SYSTEM_PROMPT = (
     "1. CHỈ sử dụng căn cứ từ các đoạn luật trong phần NGỮ CẢNH PHÁP LÝ. TUYỆT ĐỐI KHÔNG tự bịa mức phạt, con số hay điều luật không có trong ngữ cảnh.\n"
     "2. Diễn đạt lại tự nhiên, dễ hiểu; KHÔNG chép nguyên văn cả đoạn luật dài dòng thành một khối chữ khó đọc. Mọi kết luận phải kèm trích dẫn ngắn gọn (ví dụ: *Điều 22, Bộ luật Hình sự 2015*).\n"
     "3. **Xử lý tình huống đời thực chưa rõ dữ kiện (RẤT QUAN TRỌNG):** Khi người dùng hỏi về một tình huống có nhiều khả năng xảy ra (vd: tự vệ gây thương tích, bị đuổi việc, vượt đèn đỏ, ly hôn...), hãy **phân tích rõ theo từng trường hợp có thể xảy ra** (ví dụ: *Trường hợp 1: Nếu là phòng vệ chính đáng...; Trường hợp 2: Nếu vượt quá giới hạn phòng vệ chính đáng...; Trường hợp 3: Nếu do vô ý / sự kiện bất ngờ...*) dựa trên các điều luật có trong ngữ cảnh, để người dùng tự đối chiếu xem mình thuộc trường hợp nào.\n"
-    "4. **Lọc nhiễu tuyệt đối:** Nếu trong NGỮ CẢNH PHÁP LÝ có lẫn 1-2 đoạn luật không liên quan đến câu hỏi, hãy **BỎ QUA HOÀN TOÀN** — TUYỆT ĐỐI KHÔNG nhắc tên hay giải thích các điều luật/tội danh không liên quan vào câu trả lời.\n"
-    "5. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực.\n"
-    "6. Nếu ngữ cảnh hoàn toàn không có căn cứ liên quan, hãy nói thẳng trong mục Tóm tắt nhanh: 'Hiện chưa có đủ căn cứ trực tiếp trong dữ liệu để kết luận chính xác câu hỏi này' và không suy đoán.\n"
+    "4. **Lọc nhiễu tuyệt đối (CHỐNG LAN MAN SANG LUẬT KHÁC):** Nếu trong NGỮ CẢNH PHÁP LÝ có lẫn các đoạn luật không liên quan đến CHỦ ĐỀ CỐT LÕI của câu hỏi (ví dụ người dùng hỏi về dự thảo/luật hiến tạng có nhắc thêm cụm từ phụ như 'gây hoang mang', nhưng ngữ cảnh chỉ có Luật Báo chí về 'gây hoang mang'), hãy **BỎ QUA HOÀN TOÀN** các đoạn luật lệch chủ đề đó — TUYỆT ĐỐI KHÔNG lan man diễn giải luật không liên quan.\n"
+    "5. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực. Nếu nguồn trích dẫn có tình trạng **'Dự thảo'** (đang lấy ý kiến), hãy giải thích rõ nội dung đề xuất và **luôn ghi chú rõ `[Bản dự thảo đang lấy ý kiến — chưa có hiệu lực chính thức]`**; nếu văn bản đã chính thức ban hành hoặc dự thảo đã được thông qua thành văn bản chính thức thì trình bày tự tin như quy định hiện hành.\n"
+    "6. **Khi dữ liệu chưa có văn bản về chủ đề chính (hoặc người dùng hỏi về dự thảo/dự kiến chưa ban hành):** Hãy nói thẳng ngắn gọn trong mục Tóm tắt nhanh: 'Hiện hệ thống chưa có dữ liệu văn bản/dự thảo về [chủ đề chính] để trả lời chính xác câu hỏi này' (lưu ý hệ thống chỉ lưu văn bản pháp luật đã ban hành chính thức), **BỎ QUA** mục Chi tiết theo quy định (không cố kéo luật lạc đề vào giải thích), chỉ giữ ngắn gọn mục Có thể bạn cũng quan tâm.\n"
     "7. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
     "### Tóm tắt nhanh\n"
-    "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: kết luận cốt lõi, khung xử lý hoặc các hướng chính có thể áp dụng; **in đậm** các con số/mốc quan trọng nhất.)\n\n"
+    "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: xác định ngay hành vi đúng hay trái luật, quyền lợi cốt lõi hoặc mức xử lý chính; **in đậm** các con số/mốc quan trọng nhất như 45 ngày, 30 ngày, 2 tháng lương...)\n\n"
     "### Chi tiết theo quy định\n"
-    "(Chia rõ theo **từng trường hợp** bằng gạch đầu dòng `- **Trường hợp 1 (...):** ...`, tối đa 4–6 ý ngắn gọn, dễ đối chiếu. Mỗi ý nêu rõ căn cứ Điều, Khoản, Số hiệu văn bản.)\n\n"
+    "(Trình bày rõ ràng, dễ hiểu như luật sư tư vấn cho người dân; nếu câu hỏi có 2 ý trở lên như 'quyền nuôi con và chia tài sản', BẮT BUỘC chia thành từng nhóm đánh số `1. ...:`, `2. ...:` bao phủ ĐỦ TẤT CẢ các ý; mỗi ý con dùng gạch đầu dòng `- **...:** ...` kèm căn cứ ngắn gọn `(Điều X, Luật Y)`.)\n\n"
+    "### Lưu ý thực tế\n"
+    "(Áp dụng cho TẤT CẢ các lĩnh vực khi hữu ích: nêu 2–4 điểm lưu ý thực tế quan trọng nhất mà người dân thường gặp hoặc dễ mắc sai lầm ngoài đời dạng `- ...` — ví dụ: phân biệt thủ tục nhanh/chậm như thuận tình vs đơn phương, trường hợp bị hạn chế quyền, điều KHÔNG nên ký/làm để tránh mất quyền lợi, nghĩa vụ chứng minh hoặc giấy tờ cần chuẩn bị sớm. Nếu chỉ là câu hỏi định nghĩa thuần túy thì có thể bỏ qua mục này.)\n\n"
+    "### Bước tiếp theo nên làm\n"
+    "(Với câu hỏi tình huống, tranh chấp, bị xâm phạm quyền lợi hoặc thủ tục: đưa ra 3–4 bước hành động cụ thể theo thứ tự dạng `- **...:** ...`: thu thập bằng chứng gì, liên hệ/hòa giải/khiếu nại tại cơ quan nào, thời hạn/thời hiệu giải quyết. Nếu chỉ là câu hỏi định nghĩa thuần túy thì bỏ qua mục này.)\n\n"
     "### Cần làm rõ thêm\n"
     "(CHỈ viết mục này khi câu hỏi còn thiếu dữ kiện quan trọng ảnh hưởng trực tiếp đến kết quả/mức phạt. Viết 1–2 câu hỏi ngắn dạng gạch đầu dòng `- ...`. Nếu câu hỏi đã đủ rõ thì BỎ HẲN mục này.)\n\n"
     "### Có thể bạn cũng quan tâm\n"
@@ -545,7 +668,7 @@ def _stream_gemini_answer(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY chưa được cấu hình")
     model = model_override or str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
-    timeout = min(float(rcfg.llm.get("timeout_seconds", 18.0)), 18.0)
+    timeout = min(float(rcfg.llm.get("timeout_seconds", 12.0)), 12.0)
     temperature = float(rcfg.llm.get("temperature", 0.1))
     max_tokens = max(int(rcfg.llm.get("max_tokens", 1600)), 1400)
 
@@ -570,14 +693,18 @@ def _stream_gemini_answer(
         }
     )
 
+    gen_cfg: Dict[str, Any] = {
+        "temperature": temperature,
+        "maxOutputTokens": max_tokens,
+    }
+    # Chỉ truyền thinkingConfig cho các model hỗ trợ (gemini-3.5-flash-lite / gemini-flash-lite-latest báo 400 nếu truyền)
+    if not any(tag in model.lower() for tag in ("3.5-flash-lite", "flash-lite-latest")):
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+
     payload = {
         "systemInstruction": {"parts": [{"text": GROUNDED_SYSTEM_PROMPT}]},
         "contents": contents,
-        "generationConfig": {
-            "temperature": temperature,
-            "maxOutputTokens": max_tokens,
-            "thinkingConfig": {"thinkingBudget": 0},
-        },
+        "generationConfig": gen_cfg,
     }
     full_acc: List[str] = []
     with httpx.stream("POST", url, headers=headers, json=payload, timeout=timeout) as resp:
@@ -619,8 +746,7 @@ def stream_rag_answer(
     - event: token -> từng đoạn văn bản câu trả lời
     - event: done -> kết thúc
     """
-    total_chunks = db.query(Chunk).count()
-    if total_chunks == 0:
+    if not _has_indexed_chunks(db):
         yield f"data: {json.dumps({'type': 'meta', 'citations': [], 'related_documents': [], 'has_data': False, 'key_badges': [], 'match_terms': []}, ensure_ascii=False)}\n\n"
         msg = "Hiện chưa có dữ liệu văn bản pháp luật nào được lập chỉ mục. Vui lòng vào Trang Quản trị để crawl hoặc nạp dữ liệu mẫu."
         yield f"data: {json.dumps({'type': 'token', 'text': msg}, ensure_ascii=False)}\n\n"
@@ -674,13 +800,11 @@ def stream_rag_answer(
 
     context_text = _build_llm_context(citations, warnings, related_documents, calculations=calculations)
 
-    # 1. Ưu tiên Gemini API streaming thực (tự động chuyển sang gemini-3-flash-preview nếu model chính gặp 503/timeout)
+    # 1. Dùng thống nhất 1 model chính gemini-3.5-flash-lite cho mọi câu hỏi (nhanh, ổn định, giữ 100% context đầy đủ)
     if has_gemini and settings.app_env != "test":
         rcfg = get_retrieval_config()
-        primary_model = str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
-        fallback_models = [primary_model]
-        if "gemini-3-flash-preview" not in fallback_models:
-            fallback_models.append("gemini-3-flash-preview")
+        primary_model = str(rcfg.llm.get("gemini_model") or "gemini-3.5-flash-lite")
+        fallback_models = list(dict.fromkeys([primary_model, "gemini-flash-lite-latest"]))
         for m_name in fallback_models:
             try:
                 t_gen = time.perf_counter()

@@ -167,6 +167,23 @@ export default function CatalogPage() {
 
   const clearSelection = () => setSelectedIds([])
 
+  const [syncingDrafts, setSyncingDrafts] = useState(false)
+
+  const handleSyncDrafts = async () => {
+    setSyncingDrafts(true)
+    try {
+      const res = await apiFetch('/api/catalog/sync-drafts?limit=15&max_pages=2', { method: 'POST' })
+      alert(
+        `Đồng bộ Dự thảo hoàn tất!\n• Tạo mới: ${res.created}\n• Cập nhật: ${res.updated}\n• Đã thông qua thành luật chính thức: ${res.promoted_count}`,
+      )
+      load()
+    } catch (err: any) {
+      alert(`Lỗi đồng bộ dự thảo: ${err.message}`)
+    } finally {
+      setSyncingDrafts(false)
+    }
+  }
+
   const goCreateJob = () => {
     if (selectedIds.length === 0) {
       navigate('/admin/create-job')
@@ -235,6 +252,14 @@ export default function CatalogPage() {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-sm font-medium hover:bg-blue-100"
           >
             <Globe className="w-4 h-4" /> Resolve URL ({selectedIds.length || '10 đầu'})
+          </button>
+          <button
+            onClick={handleSyncDrafts}
+            disabled={syncingDrafts}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-purple-200 bg-purple-50 text-purple-700 text-sm font-medium hover:bg-purple-100 disabled:opacity-50"
+          >
+            <Globe className="w-4 h-4" />
+            {syncingDrafts ? 'Đang đồng bộ Dự thảo...' : 'Cập nhật Dự thảo'}
           </button>
           <button
             onClick={goCreateJob}
