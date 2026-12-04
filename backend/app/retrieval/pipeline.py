@@ -16,6 +16,36 @@ from app.retrieval.hybrid_retriever import HybridRetriever
 logger = logging.getLogger(__name__)
 
 
+def _parse_iso_date(val: Optional[str]) -> Optional[str]:
+    """Chuẩn hóa chuỗi ngày (DD/MM/YYYY hoặc YYYY-MM-DD) về YYYY-MM-DD để so sánh thời điểm hiệu lực."""
+    s = (val or "").strip()
+    if not s:
+        return None
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m_iso:
+        return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
+    m_vn = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    if m_vn:
+        return f"{m_vn.group(3)}-{int(m_vn.group(2)):02d}-{int(m_vn.group(1)):02d}"
+    return None
+
+
+def _is_not_yet_effective_at(item: Dict[str, Any], as_of_iso: str) -> bool:
+    """Trả về True nếu văn bản có ngày hiệu lực SAU mốc `as_of_iso` (chưa có hiệu lực ở thời điểm sự việc)."""
+    eff = _parse_iso_date(item.get("ngay_hieu_luc"))
+    if eff and eff > as_of_iso:
+        return True
+    # Dự phòng: nếu số hiệu có năm > năm của as_of_iso (vd. 168/2024 có hiệu lực 01/01/2025 hoặc luật 2025 khi tra cứu 2022)
+    sh = str(item.get("so_hieu") or "")
+    m_yr = re.search(r"/((?:19|20)\d{2})/", sh)
+    if m_yr:
+        doc_yr = int(m_yr.group(1))
+        as_of_yr = int(as_of_iso[:4])
+        if doc_yr > as_of_yr:
+            return True
+    return False
+
+
 def _is_expired_status(status: Optional[str]) -> bool:
     low = (status or "").strip().lower()
     return low == "hết hiệu lực" or low.startswith("hết hiệu lực toàn bộ")
@@ -355,8 +385,13 @@ class SemanticRetrievalPipeline:
             )
 
         # Ưu tiên loại bỏ văn bản đã "Hết hiệu lực" toàn bộ TRƯỚC khi đưa vào Reranker
-        # (trừ khi người dùng chủ động tra cứu theo mốc thời gian quá khứ `as_of_date`)
-        if not as_of_date:
+        # Nếu người dùng bật Cỗ máy thời gian (`as_of_date`), lọc bỏ các văn bản CHƯA có hiệu lực tại mốc ngày đó!
+        as_of_iso = _parse_iso_date(as_of_date)
+        if as_of_iso:
+            time_filtered = [c for c in candidates if not _is_not_yet_effective_at(c, as_of_iso)]
+            if time_filtered:
+                candidates = time_filtered
+        else:
             active_candidates = [c for c in candidates if not _is_expired_status(c.get("tinh_trang_hieu_luc"))]
             if len(active_candidates) >= final_k:
                 candidates = active_candidates

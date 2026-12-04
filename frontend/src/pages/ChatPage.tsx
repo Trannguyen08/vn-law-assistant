@@ -9,9 +9,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   ExternalLink,
+  FileDiff,
   FileSearch,
+  FileSignature,
   HelpCircle,
   Landmark,
   ListChecks,
@@ -44,6 +47,7 @@ import {
 import { Citation, RelatedLegalDocument } from '../api/client'
 import FileAnalyzeButton from '../components/FileAnalyzeButton'
 import LegalDocumentViewerModal, { prefetchOfficialPdfInfo } from '../components/LegalDocumentViewerModal'
+import LegalFormModal from '../components/LegalFormModal'
 import VoiceInputButton from '../components/VoiceInputButton'
 
 function GoogleIcon() {
@@ -611,6 +615,13 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false)
   const [selectedDomain, setSelectedDomain] = useState('')
   const [selectedDocId, setSelectedDocId] = useState('')
+  const [asOfDate, setAsOfDate] = useState('')
+  const [formModalState, setFormModalState] = useState<{
+    open: boolean
+    templateId?: string
+    incident?: string
+    citations?: string[]
+  }>({ open: false })
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [viewer, setViewer] = useState<ViewerState | null>(null)
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({})
@@ -799,6 +810,7 @@ export default function ChatPage() {
           session_id: user ? activeSessionId : null,
           document_id: selectedDocId ? Number(selectedDocId) : null,
           linh_vuc: selectedDomain || null,
+          as_of_date: asOfDate || null,
           top_k: 5,
           stream: true,
         }),
@@ -1000,8 +1012,39 @@ export default function ChatPage() {
           )}
         </div>
 
-        {/* Sidebar Footer: User Profile + Admin Link */}
+        {/* Sidebar Footer: Quick Legal Toolkit + User Profile + Admin Link */}
         <div className="border-t border-slate-200 p-3 space-y-2 shrink-0 bg-slate-50/70">
+          <div className="grid grid-cols-2 gap-1.5 pb-1">
+            <Link
+              to="/tools/diff"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-blue-400 hover:text-blue-700 text-[11px] font-semibold text-slate-700 transition"
+            >
+              <FileDiff className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="truncate">So sánh Luật</span>
+            </Link>
+            <Link
+              to="/tools/contract-scan"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-red-400 hover:text-red-700 text-[11px] font-semibold text-slate-700 transition"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span className="truncate">Quét Hợp đồng</span>
+            </Link>
+            <Link
+              to="/tools/calculators"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:text-indigo-700 text-[11px] font-semibold text-slate-700 transition"
+            >
+              <Calculator className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span className="truncate">Tính toán</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setFormModalState({ open: true })}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800 transition"
+            >
+              <FileSignature className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="truncate">Tạo Đơn .DOCX</span>
+            </button>
+          </div>
           {authReady && (
             user ? (
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white border border-slate-200">
@@ -1081,7 +1124,7 @@ export default function ChatPage() {
             <select
               value={selectedDocId}
               onChange={(e) => setSelectedDocId(e.target.value)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 hover:bg-white text-slate-700 max-w-[220px] sm:max-w-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 hover:bg-white text-slate-700 max-w-[180px] sm:max-w-[220px] focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">Tất cả văn bản luật</option>
               {(info?.documents || []).map((doc) => (
@@ -1090,6 +1133,35 @@ export default function ChatPage() {
                 </option>
               ))}
             </select>
+
+            {/* Cỗ máy thời gian Pháp luật (Legal Time Machine) */}
+            <div
+              title="Cỗ máy thời gian: chọn ngày xảy ra sự việc để tra đúng luật có hiệu lực tại thời điểm đó"
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition ${
+                asOfDate
+                  ? 'bg-purple-50 border-purple-300 text-purple-900 font-semibold'
+                  : 'bg-slate-50 border-slate-200 text-slate-600'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+              <span className="text-[11px] whitespace-nowrap">Ngày sự việc:</span>
+              <input
+                type="date"
+                aria-label="Ngày xảy ra sự việc"
+                value={asOfDate}
+                onChange={(e) => setAsOfDate(e.target.value)}
+                className="bg-transparent text-xs focus:outline-none w-[112px]"
+              />
+              {asOfDate && (
+                <button
+                  type="button"
+                  onClick={() => setAsOfDate('')}
+                  className="text-[11px] text-purple-700 hover:underline ml-0.5"
+                >
+                  ×
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
@@ -1572,23 +1644,48 @@ export default function ChatPage() {
                                     Chưa chính xác
                                   </button>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyAnswer(m)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition"
-                                >
-                                  {copiedId === m.id ? (
-                                    <>
-                                      <Check className="w-3.5 h-3.5 text-blue-700" />
-                                      Đã sao chép
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="w-3.5 h-3.5" />
-                                      Sao chép
-                                    </>
+                                <div className="flex items-center gap-1.5">
+                                  {(m.citations || []).length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const qLow = (m.question || '').toLowerCase()
+                                        let tpl = 'khieu_nai_duoi_viec'
+                                        if (qLow.includes('ly hôn') || qLow.includes('nuôi con')) tpl = 'don_ly_hon'
+                                        else if (qLow.includes('thuê nhà') || qLow.includes('chủ nhà') || qLow.includes('cọc')) tpl = 'tranh_chap_thue_nha'
+                                        else if (qLow.includes('đèn đỏ') || qLow.includes('giao thông') || qLow.includes('phạt')) tpl = 'khieu_nai_phat_giao_thong'
+                                        else if (qLow.includes('vay') || qLow.includes('nợ') || qLow.includes('lãi suất')) tpl = 'khoi_kien_vay_no'
+                                        setFormModalState({
+                                          open: true,
+                                          templateId: tpl,
+                                          incident: m.question || '',
+                                          citations: (m.citations || []).slice(0, 4).map((c) => c.citation),
+                                        })
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition"
+                                    >
+                                      <FileSignature className="w-3.5 h-3.5" />
+                                      Tạo đơn (.DOCX)
+                                    </button>
                                   )}
-                                </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyAnswer(m)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition"
+                                  >
+                                    {copiedId === m.id ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5 text-blue-700" />
+                                        Đã sao chép
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3.5 h-3.5" />
+                                        Sao chép
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
                               </div>
 
                               {downReasonFor === m.id && (
@@ -1712,6 +1809,15 @@ export default function ChatPage() {
           </p>
         </footer>
       </div>
+
+      {/* Auto Legal Form (.DOCX) Generator Modal */}
+      <LegalFormModal
+        open={formModalState.open}
+        onClose={() => setFormModalState({ open: false })}
+        initialTemplateId={formModalState.templateId}
+        initialIncident={formModalState.incident}
+        verifiedCitations={formModalState.citations}
+      />
 
       {/* Multi-page Official National Assembly Document Viewer */}
       {viewer && (

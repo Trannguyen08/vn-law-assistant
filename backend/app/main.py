@@ -6,7 +6,7 @@ import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, catalog, chat, dashboard, documents, exports, jobs, legal_graph
+from app.api import auth, catalog, chat, dashboard, documents, exports, jobs, legal_graph, tools
 from app.core.config import settings
 from app.core.database import SessionLocal, check_db_connection, init_db
 from app.core.logging import setup_logging
@@ -89,6 +89,7 @@ app.include_router(chat.router)
 app.include_router(dashboard.router)
 app.include_router(legal_graph.public_router)
 app.include_router(legal_graph.router)
+app.include_router(tools.router)
 
 
 @app.get("/api/health")
