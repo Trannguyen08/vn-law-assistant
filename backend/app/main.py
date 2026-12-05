@@ -6,13 +6,14 @@ import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, catalog, chat, dashboard, documents, exports, jobs, legal_graph
+from app.api import auth, catalog, chat, dashboard, documents, exports, jobs, legal_graph, public_updates, tools
 from app.core.config import settings
 from app.core.database import SessionLocal, check_db_connection, init_db
 from app.core.logging import setup_logging
 from app.services.job_runner import job_manager
 from app.services.legal_graph_service import sync_sublaws_seed
 from app.services.seed_service import load_seed_catalog
+from app.services.worker_scheduler import worker_scheduler
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ def _warmup_semantic_retrieval() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings.validate_production_security()
     settings.ensure_dirs()
     init_db()
     # Tự động nạp danh mục seed ~100 luật nếu bảng catalog đang trống & đồng bộ Legal Graph dưới luật
@@ -53,8 +55,17 @@ async def lifespan(_app: FastAPI):
     finally:
         db.close()
     job_manager.start()
+    if settings.app_env != "test":
+        worker_scheduler.start()
     threading.Thread(target=_warmup_semantic_retrieval, name="retrieval-warmup", daemon=True).start()
+    try:
+        from app.services.official_pdf_service import prewarm_ocr_engine_async
+
+        prewarm_ocr_engine_async()
+    except Exception:
+        pass
     yield
+    worker_scheduler.shutdown()
     job_manager.shutdown()
 
 
@@ -67,10 +78,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
 )
 
 app.include_router(auth.router)
@@ -83,6 +94,8 @@ app.include_router(chat.router)
 app.include_router(dashboard.router)
 app.include_router(legal_graph.public_router)
 app.include_router(legal_graph.router)
+app.include_router(public_updates.router)
+app.include_router(tools.router)
 
 
 @app.get("/api/health")

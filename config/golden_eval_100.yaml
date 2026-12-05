@@ -1,0 +1,670 @@
+# Golden Evaluation Benchmark — 100 câu hỏi pháp luật Việt Nam đời thực (Plan 2)
+# Dùng để đo Recall@5, MRR, Multi-hop Hit Rate, Calculator Coverage/Accuracy, Clarification Coverage và Latency.
+version: "2.0"
+questions:
+  # ==================== 1. LAO ĐỘNG & BHXH (14 câu) ====================
+  - id: Q001
+    domain: "Lao động & BHXH"
+    difficulty: easy
+    question: "Thời gian thử việc tối đa theo Bộ luật Lao động 2019 là bao lâu?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["25"]
+  - id: Q002
+    domain: "Lao động & BHXH"
+    difficulty: easy
+    question: "Mức lương thử việc tối thiểu là bao nhiêu phần trăm lương chính thức?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["26"]
+  - id: Q003
+    domain: "Lao động & BHXH"
+    difficulty: easy
+    question: "Nghỉ thai sản lao động nữ được nghỉ mấy tháng?"
+    expected_so_hieu: ["45/2019/QH14", "41/2024/QH15"]
+    expected_articles: ["139", "51"]
+  - id: Q004
+    domain: "Lao động & BHXH"
+    difficulty: easy
+    question: "Số ngày nghỉ phép năm của người lao động làm việc trong điều kiện bình thường là bao nhiêu ngày?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["113"]
+  - id: Q005
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Người lao động đơn phương chấm dứt hợp đồng không xác định thời hạn phải báo trước bao nhiêu ngày?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["35"]
+  - id: Q006
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Tiền lương làm thêm giờ vào ngày thường, ngày nghỉ hằng tuần và ngày lễ tết tính thế nào?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["98"]
+  - id: Q007
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Các trường hợp người sử dụng lao động được áp dụng hình thức kỷ luật sa thải là gì?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["125"]
+  - id: Q008
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Người lao động có được đóng bảo hiểm xã hội trong thời gian thử việc không?"
+    expected_so_hieu: ["158/2025/NĐ-CP", "41/2024/QH15"]
+    expected_articles: ["3", "2"]
+    multi_hop: true
+  - id: Q009
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Điều kiện để được hưởng lương hưu theo Luật Bảo hiểm xã hội 2024 cần đóng tối thiểu bao nhiêu năm?"
+    expected_so_hieu: ["41/2024/QH15"]
+    expected_articles: ["64"]
+  - id: Q010
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Người lao động nghỉ việc riêng hưởng nguyên lương khi kết hôn hoặc bố mẹ mất được nghỉ mấy ngày?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["115"]
+  - id: Q011
+    domain: "Lao động & BHXH"
+    difficulty: hard
+    question: "Người sử dụng lao động chậm trả lương cho người lao động thì phải đền bù lãi suất thế nào?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["97"]
+  - id: Q012
+    domain: "Lao động & BHXH"
+    difficulty: hard
+    question: "Hợp đồng lao động xác định thời hạn tối đa bao nhiêu tháng và được ký lại mấy lần?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["20"]
+  - id: Q013
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Bị đuổi việc không báo trước thì xử lý sao?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["36", "41"]
+    expect_clarify: true
+  - id: Q014
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Tự ý nghỉ việc không báo trước có bị phạt hay mất lương không?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["39", "40", "125"]
+    expect_clarify: true
+
+  # ==================== 2. GIAO THÔNG (10 câu) ====================
+  - id: Q015
+    domain: "Giao thông"
+    difficulty: easy
+    question: "Giấy phép lái xe có bao nhiêu điểm theo Luật Trật tự, an toàn giao thông đường bộ 2024?"
+    expected_so_hieu: ["36/2024/QH15"]
+    expected_articles: ["58"]
+  - id: Q016
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Chạy xe ô tô vượt đèn đỏ bị phạt bao nhiêu tiền theo Nghị định 168/2024/NĐ-CP?"
+    expected_so_hieu: ["168/2024/NĐ-CP"]
+    expected_articles: ["6"]
+    multi_hop: true
+  - id: Q017
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Chạy xe máy vượt đèn đỏ phạt bao nhiêu tiền?"
+    expected_so_hieu: ["168/2024/NĐ-CP"]
+    expected_articles: ["7"]
+    multi_hop: true
+  - id: Q018
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Vượt đèn đỏ có bị sao không?"
+    expected_so_hieu: ["168/2024/NĐ-CP", "36/2024/QH15"]
+    expected_articles: ["6", "7", "11"]
+    expect_clarify: true
+  - id: Q019
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Mức phạt vi phạm nồng độ cồn đối với xe ô tô kịch khung là bao nhiêu tiền?"
+    expected_so_hieu: ["168/2024/NĐ-CP"]
+    expected_articles: ["6"]
+  - id: Q020
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Mức phạt vi phạm nồng độ cồn đối với xe mô tô, xe gắn máy hiện nay là bao nhiêu?"
+    expected_so_hieu: ["168/2024/NĐ-CP"]
+    expected_articles: ["7"]
+  - id: Q021
+    domain: "Giao thông"
+    difficulty: easy
+    question: "Độ tuổi được cấp giấy phép lái xe máy và ô tô theo Luật Trật tự an toàn giao thông đường bộ 2024?"
+    expected_so_hieu: ["36/2024/QH15"]
+    expected_articles: ["59"]
+  - id: Q022
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Đi ngược chiều trên đường cao tốc bằng ô tô bị phạt bao nhiêu tiền?"
+    expected_so_hieu: ["168/2024/NĐ-CP"]
+    expected_articles: ["6"]
+  - id: Q023
+    domain: "Giao thông"
+    difficulty: medium
+    question: "Không đội mũ bảo hiểm khi đi xe máy bị phạt bao nhiêu tiền?"
+    expected_so_hieu: ["168/2024/NĐ-CP"]
+    expected_articles: ["7"]
+  - id: Q024
+    domain: "Giao thông"
+    difficulty: hard
+    question: "Khi bị trừ hết 12 điểm giấy phép lái xe thì sau bao lâu được kiểm tra kiến thức để phục hồi điểm?"
+    expected_so_hieu: ["36/2024/QH15"]
+    expected_articles: ["58"]
+
+  # ==================== 3. THUẾ & TÀI CHÍNH (10 câu) ====================
+  - id: Q025
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Kinh doanh mà không đóng thuế có bị sao không?"
+    expected_so_hieu: ["125/2020/NĐ-CP", "108/2025/QH15", "68/2026/NĐ-CP"]
+    expected_articles: ["17"]
+    expect_clarify: true
+    multi_hop: true
+  - id: Q026
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Mức phạt hành vi trốn thuế theo Nghị định 125/2020/NĐ-CP là bao nhiêu lần số thuế trốn?"
+    expected_so_hieu: ["125/2020/NĐ-CP"]
+    expected_articles: ["17"]
+  - id: Q027
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Doanh thu tính thuế đối với hộ kinh doanh, cá nhân kinh doanh được xác định như thế nào?"
+    expected_so_hieu: ["68/2026/NĐ-CP", "109/2025/QH15"]
+    expected_articles: ["5"]
+  - id: Q028
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Mức xử phạt hành vi không lập hóa đơn khi bán hàng hóa, cung cấp dịch vụ là bao nhiêu?"
+    expected_so_hieu: ["125/2020/NĐ-CP"]
+    expected_articles: ["24"]
+  - id: Q029
+    domain: "Thuế & Tài chính"
+    difficulty: hard
+    question: "Tội trốn thuế theo Bộ luật Hình sự bị truy cứu từ mức tiền trốn thuế bao nhiêu?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["200"]
+  - id: Q030
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Thời hạn nộp hồ sơ khai thuế theo tháng và theo quý quy định thế nào?"
+    expected_so_hieu: ["108/2025/QH15", "126/2020/NĐ-CP"]
+    expected_articles: ["44"]
+  - id: Q031
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Chậm nộp thuế bị tính tiền chậm nộp với mức bao nhiêu phần trăm mỗi ngày?"
+    expected_so_hieu: ["108/2025/QH15", "125/2020/NĐ-CP"]
+    expected_articles: ["59"]
+  - id: Q032
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Hóa đơn điện tử có những loại nào theo Nghị định 123/2020/NĐ-CP?"
+    expected_so_hieu: ["123/2020/NĐ-CP"]
+    expected_articles: ["8"]
+  - id: Q033
+    domain: "Thuế & Tài chính"
+    difficulty: hard
+    question: "Trường hợp nào người nộp thuế bị tạm hoãn xuất cảnh do nợ thuế?"
+    expected_so_hieu: ["108/2025/QH15", "49/2019/QH14", "126/2020/NĐ-CP"]
+    expected_articles: ["66", "36"]
+    multi_hop: true
+  - id: Q034
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Thu nhập nào được miễn thuế thu nhập cá nhân?"
+    expected_so_hieu: ["109/2025/QH15", "65/2013/NĐ-CP"]
+    expected_articles: ["4"]
+
+  # ==================== 4. HÔN NHÂN & GIA ĐÌNH (7 câu) ====================
+  - id: Q035
+    domain: "Hôn nhân & Gia đình"
+    difficulty: easy
+    question: "Độ tuổi kết hôn hợp pháp theo Luật Hôn nhân và Gia đình 2014 là bao nhiêu?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["8"]
+  - id: Q036
+    domain: "Hôn nhân & Gia đình"
+    difficulty: easy
+    question: "Khi nào chồng không có quyền yêu cầu ly hôn?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["51"]
+  - id: Q037
+    domain: "Hôn nhân & Gia đình"
+    difficulty: medium
+    question: "Khi ly hôn con dưới 36 tháng tuổi giao cho ai trực tiếp nuôi?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["81"]
+  - id: Q038
+    domain: "Hôn nhân & Gia đình"
+    difficulty: medium
+    question: "Ly hôn thì con nhỏ ai được quyền nuôi?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["81"]
+    expect_clarify: true
+  - id: Q039
+    domain: "Hôn nhân & Gia đình"
+    difficulty: medium
+    question: "Nguyên tắc chia tài sản chung của vợ chồng khi ly hôn quy định thế nào?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["59"]
+  - id: Q040
+    domain: "Hôn nhân & Gia đình"
+    difficulty: easy
+    question: "Tài sản riêng của vợ, chồng gồm những gì?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["43"]
+  - id: Q041
+    domain: "Hôn nhân & Gia đình"
+    difficulty: medium
+    question: "Nghĩa vụ cấp dưỡng cho con sau khi ly hôn được quy định như thế nào?"
+    expected_so_hieu: ["52/2014/QH13"]
+    expected_articles: ["82", "110"]
+
+  # ==================== 5. ĐẤT ĐAI & NHÀ Ở (9 câu) ====================
+  - id: Q042
+    domain: "Đất đai"
+    difficulty: medium
+    question: "Điều kiện thực hiện quyền chuyển nhượng quyền sử dụng đất theo Luật Đất đai 2024 là gì?"
+    expected_so_hieu: ["31/2024/QH15"]
+    expected_articles: ["45"]
+  - id: Q043
+    domain: "Đất đai"
+    difficulty: medium
+    question: "Thời hạn sử dụng đất ở của cá nhân theo Luật Đất đai 2024 là bao lâu?"
+    expected_so_hieu: ["31/2024/QH15"]
+    expected_articles: ["171"]
+  - id: Q044
+    domain: "Đất đai"
+    difficulty: medium
+    question: "Làm sổ đỏ lần đầu cho đất không có giấy tờ cần điều kiện gì?"
+    expected_so_hieu: ["31/2024/QH15"]
+    expected_articles: ["138"]
+  - id: Q045
+    domain: "Đất đai"
+    difficulty: hard
+    question: "Nguyên tắc bồi thường về đất khi Nhà nước thu hồi đất theo Luật Đất đai 2024?"
+    expected_so_hieu: ["31/2024/QH15"]
+    expected_articles: ["91"]
+  - id: Q046
+    domain: "Đất đai"
+    difficulty: medium
+    question: "Mua bán đất viết giấy tay có hợp pháp không?"
+    expected_so_hieu: ["31/2024/QH15"]
+    expected_articles: ["27", "45"]
+    expect_clarify: true
+  - id: Q047
+    domain: "Nhà ở & Xây dựng"
+    difficulty: medium
+    question: "Chủ nhà tự ý đuổi người thuê trước hạn hợp đồng có được không?"
+    expected_so_hieu: ["27/2023/QH15"]
+    expected_articles: ["172"]
+    expect_clarify: true
+  - id: Q048
+    domain: "Nhà ở & Xây dựng"
+    difficulty: medium
+    question: "Các trường hợp bên cho thuê nhà ở được đơn phương chấm dứt hợp đồng thuê nhà?"
+    expected_so_hieu: ["27/2023/QH15"]
+    expected_articles: ["172"]
+  - id: Q049
+    domain: "Nhà ở & Xây dựng"
+    difficulty: medium
+    question: "Đối tượng nào được hưởng chính sách hỗ trợ về nhà ở xã hội theo Luật Nhà ở 2023?"
+    expected_so_hieu: ["27/2023/QH15"]
+    expected_articles: ["76"]
+  - id: Q050
+    domain: "Nhà ở & Xây dựng"
+    difficulty: hard
+    question: "Thời hạn sử dụng nhà chung cư theo Luật Nhà ở 2023 được xác định như thế nào?"
+    expected_so_hieu: ["27/2023/QH15"]
+    expected_articles: ["58"]
+
+  # ==================== 6. DOANH NGHIỆP & ĐẦU TƯ (7 câu) ====================
+  - id: Q051
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: easy
+    question: "Thời hạn góp vốn khi thành lập công ty TNHH theo Luật Doanh nghiệp 2020 là bao lâu?"
+    expected_so_hieu: ["59/2020/QH14"]
+    expected_articles: ["47", "75"]
+  - id: Q052
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: easy
+    question: "Công ty TNHH hai thành viên trở lên có tối đa bao nhiêu thành viên?"
+    expected_so_hieu: ["59/2020/QH14"]
+    expected_articles: ["46"]
+  - id: Q053
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: easy
+    question: "Công ty cổ phần phải có tối thiểu bao nhiêu cổ đông?"
+    expected_so_hieu: ["59/2020/QH14"]
+    expected_articles: ["111"]
+  - id: Q054
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: medium
+    question: "Những đối tượng nào không có quyền thành lập và quản lý doanh nghiệp tại Việt Nam?"
+    expected_so_hieu: ["59/2020/QH14"]
+    expected_articles: ["17"]
+  - id: Q055
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: medium
+    question: "Doanh nghiệp muốn tạm ngừng kinh doanh phải thông báo trước bao nhiêu ngày làm việc?"
+    expected_so_hieu: ["59/2020/QH14"]
+    expected_articles: ["206"]
+  - id: Q056
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: medium
+    question: "Các trường hợp giải thể doanh nghiệp theo Luật Doanh nghiệp 2020?"
+    expected_so_hieu: ["59/2020/QH14"]
+    expected_articles: ["207"]
+  - id: Q057
+    domain: "Doanh nghiệp & Đầu tư"
+    difficulty: hard
+    question: "Thủ tục đăng ký hộ kinh doanh và đăng ký doanh nghiệp mới nhất quy định ở đâu?"
+    expected_so_hieu: ["168/2025/NĐ-CP", "59/2020/QH14"]
+    expected_articles: ["1", "27"]
+    multi_hop: true
+
+  # ==================== 7. HÌNH SỰ & DÂN SỰ (10 câu) ====================
+  - id: Q058
+    domain: "Hình sự"
+    difficulty: easy
+    question: "Trộm cắp tài sản trị giá từ bao nhiêu tiền thì bị truy cứu trách nhiệm hình sự?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["173"]
+  - id: Q059
+    domain: "Hình sự"
+    difficulty: easy
+    question: "Độ tuổi chịu trách nhiệm hình sự theo Bộ luật Hình sự 2015 là bao nhiêu?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["12"]
+  - id: Q060
+    domain: "Hình sự"
+    difficulty: medium
+    question: "Tội lừa đảo chiếm đoạt tài sản bị xử phạt thế nào?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["174"]
+  - id: Q061
+    domain: "Hình sự"
+    difficulty: medium
+    question: "Tội cố ý gây thương tích bị khởi tố khi tỷ lệ tổn thương cơ thể từ bao nhiêu phần trăm?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["134"]
+  - id: Q062
+    domain: "Hình sự"
+    difficulty: medium
+    question: "Tội cho vay lãi nặng trong giao dịch dân sự bị xử lý khi lãi suất gấp mấy lần mức cao nhất?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["201"]
+  - id: Q063
+    domain: "Hình sự"
+    difficulty: medium
+    question: "Đánh nhau gây thương tích có bị đi tù không?"
+    expected_so_hieu: ["100/2015/QH13"]
+    expected_articles: ["134"]
+    expect_clarify: true
+  - id: Q064
+    domain: "Dân sự"
+    difficulty: easy
+    question: "Lãi suất vay thỏa thuận tối đa theo Bộ luật Dân sự 2015 là bao nhiêu phần trăm một năm?"
+    expected_so_hieu: ["91/2015/QH13", "100/2015/QH13"]
+    expected_articles: ["468", "201"]
+  - id: Q065
+    domain: "Dân sự"
+    difficulty: easy
+    question: "Hàng thừa kế thứ nhất gồm những ai?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["651"]
+  - id: Q066
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Người chết không để lại di chúc thì tài sản được chia thế nào?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["650", "651"]
+  - id: Q067
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Mất hợp đồng vay tiền chỉ còn tin nhắn chuyển khoản có đòi nợ được không?"
+    expected_so_hieu: ["91/2015/QH13", "20/2023/QH15"]
+    expected_articles: ["463", "119"]
+    expect_clarify: true
+
+  # ==================== 8. AN NINH MẠNG, HÀNH CHÍNH, Y TẾ, QUỐC PHÒNG, TIÊU DÙNG (18 câu) ====================
+  - id: Q068
+    domain: "An ninh mạng & CNTT"
+    difficulty: medium
+    question: "Hành vi tự ý mua bán, chia sẻ dữ liệu cá nhân của khách hàng có bị cấm và xử phạt không?"
+    expected_so_hieu: ["13/2023/NĐ-CP", "91/2025/QH15"]
+    expected_articles: ["3", "7"]
+    multi_hop: true
+  - id: Q069
+    domain: "An ninh mạng & CNTT"
+    difficulty: medium
+    question: "Đăng tin giả, sai sự thật lên mạng xã hội bị xử phạt hành chính bao nhiêu tiền?"
+    expected_so_hieu: ["15/2020/NĐ-CP"]
+    expected_articles: ["101"]
+  - id: Q070
+    domain: "An ninh mạng & CNTT"
+    difficulty: medium
+    question: "Các hành vi bị nghiêm cấm về an ninh mạng gồm những hành vi nào?"
+    expected_so_hieu: ["116/2025/QH15", "24/2018/QH14"]
+    expected_articles: ["8"]
+  - id: Q071
+    domain: "Hành chính & Cư trú"
+    difficulty: easy
+    question: "Làm mất thẻ căn cước thì thủ tục cấp lại thực hiện ở đâu?"
+    expected_so_hieu: ["70/2024/NĐ-CP", "26/2023/QH15"]
+    expected_articles: ["21", "25"]
+    multi_hop: true
+  - id: Q072
+    domain: "Hành chính & Cư trú"
+    difficulty: easy
+    question: "Độ tuổi phải cấp đổi thẻ căn cước theo Luật Căn cước 2023 là những mốc tuổi nào?"
+    expected_so_hieu: ["26/2023/QH15"]
+    expected_articles: ["21"]
+  - id: Q073
+    domain: "Hành chính & Cư trú"
+    difficulty: medium
+    question: "Điều kiện đăng ký thường trú vào chỗ ở hợp pháp thuộc quyền sở hữu của mình theo Luật Cư trú?"
+    expected_so_hieu: ["68/2020/QH14"]
+    expected_articles: ["20"]
+  - id: Q074
+    domain: "Hành chính & Cư trú"
+    difficulty: medium
+    question: "Thuê trọ bao nhiêu ngày thì phải đăng ký tạm trú?"
+    expected_so_hieu: ["68/2020/QH14"]
+    expected_articles: ["27"]
+  - id: Q075
+    domain: "Quốc phòng & An ninh"
+    difficulty: easy
+    question: "Độ tuổi gọi nhập ngũ nghĩa vụ quân sự là bao nhiêu?"
+    expected_so_hieu: ["78/2015/QH13"]
+    expected_articles: ["30"]
+  - id: Q076
+    domain: "Quốc phòng & An ninh"
+    difficulty: medium
+    question: "Những trường hợp nào được tạm hoãn gọi nhập ngũ nghĩa vụ quân sự?"
+    expected_so_hieu: ["78/2015/QH13"]
+    expected_articles: ["41"]
+  - id: Q077
+    domain: "Y tế"
+    difficulty: medium
+    question: "Đi khám bảo hiểm y tế trái tuyến có được quỹ BHYT thanh toán không?"
+    expected_so_hieu: ["146/2018/NĐ-CP", "51/2024/QH15"]
+    expected_articles: ["22", "30"]
+    multi_hop: true
+  - id: Q078
+    domain: "Y tế"
+    difficulty: medium
+    question: "Quyền của người bệnh khi đi khám chữa bệnh theo Luật Khám bệnh, chữa bệnh 2023?"
+    expected_so_hieu: ["15/2023/QH15"]
+    expected_articles: ["9", "10"]
+  - id: Q079
+    domain: "Thương mại & Tiêu dùng"
+    difficulty: medium
+    question: "Mua hàng online bị lỗi có được yêu cầu đổi trả hoặc hoàn tiền không?"
+    expected_so_hieu: ["19/2023/QH15", "85/2021/NĐ-CP", "55/2024/NĐ-CP"]
+    expected_articles: ["4", "39"]
+    multi_hop: true
+  - id: Q080
+    domain: "Thương mại & Tiêu dùng"
+    difficulty: medium
+    question: "Trách nhiệm bảo hành sản phẩm hàng hóa có khuyết tật của tổ chức kinh doanh là gì?"
+    expected_so_hieu: ["19/2023/QH15"]
+    expected_articles: ["30", "32"]
+  - id: Q081
+    domain: "Giáo dục"
+    difficulty: easy
+    question: "Chính sách miễn học phí đối với học sinh tiểu học trường công lập quy định ở đâu?"
+    expected_so_hieu: ["43/2019/QH14"]
+    expected_articles: ["99"]
+  - id: Q082
+    domain: "Môi trường & Tài nguyên"
+    difficulty: medium
+    question: "Phân loại chất thải rắn sinh hoạt từ hộ gia đình, cá nhân theo Luật Bảo vệ môi trường 2020?"
+    expected_so_hieu: ["72/2020/QH14"]
+    expected_articles: ["75"]
+  - id: Q083
+    domain: "Hành chính & Cư trú"
+    difficulty: medium
+    question: "Thời hiệu xử phạt vi phạm hành chính thông thường là bao lâu?"
+    expected_so_hieu: ["15/2012/QH13", "67/2020/QH14", "118/2021/NĐ-CP"]
+    expected_articles: ["6"]
+  - id: Q084
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Mức hưởng trợ cấp thất nghiệp hằng tháng bằng bao nhiêu phần trăm bình quân tiền lương đóng BHTN?"
+    expected_so_hieu: ["74/2025/QH15", "38/2013/QH13"]
+    expected_articles: ["50"]
+  - id: Q085
+    domain: "Hành chính & Cư trú"
+    difficulty: medium
+    question: "Đốt pháo nổ trái phép bị xử phạt hành chính bao nhiêu tiền?"
+    expected_so_hieu: ["144/2021/NĐ-CP"]
+    expected_articles: ["11"]
+
+  # ==================== 9. TÍNH TOÁN PHÁP LÝ — LEGAL CALCULATOR TOOLS (15 câu) ====================
+  - id: Q086
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Tôi làm việc 5 năm (không đóng BHTN), lương bình quân 6 tháng cuối là 12 triệu đồng/tháng. Tính trợ cấp thôi việc của tôi?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["46"]
+    expected_calc_type: "severance_pay"
+    expected_calc_value: 30000000
+  - id: Q087
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Làm việc 3 năm 4 tháng chưa đóng bảo hiểm thất nghiệp, lương 10 triệu/tháng, khi nghỉ việc được trợ cấp thôi việc bao nhiêu?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["46"]
+    expected_calc_type: "severance_pay"
+    expected_calc_value: 17500000
+  - id: Q088
+    domain: "Lao động & BHXH"
+    difficulty: medium
+    question: "Công ty tái cơ cấu cho tôi mất việc sau 4 năm không đóng BHTN, lương 15 triệu đồng/tháng. Tính trợ cấp mất việc làm?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["47"]
+    expected_calc_type: "job_loss_allowance"
+    expected_calc_value: 60000000
+  - id: Q089
+    domain: "Lao động & BHXH"
+    difficulty: hard
+    question: "Tôi bị mất việc do thay đổi cơ cấu sau 1 năm không đóng BHTN, lương bình quân 10 triệu/tháng thì trợ cấp mất việc làm tối thiểu là bao nhiêu?"
+    expected_so_hieu: ["45/2019/QH14"]
+    expected_articles: ["47"]
+    expected_calc_type: "job_loss_allowance"
+    expected_calc_value: 20000000
+  - id: Q090
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Lương gross 20 triệu đồng/tháng, không có người phụ thuộc, tôi phải đóng thuế thu nhập cá nhân bao nhiêu mỗi tháng?"
+    expected_so_hieu: ["109/2025/QH15", "65/2013/NĐ-CP"]
+    expected_articles: ["7", "19"]
+    expected_calc_type: "personal_income_tax"
+    expected_calc_value: 440000
+  - id: Q091
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Thu nhập 30 triệu/tháng, có 1 người phụ thuộc, tính thuế TNCN phải nộp hằng tháng?"
+    expected_so_hieu: ["109/2025/QH15", "65/2013/NĐ-CP"]
+    expected_articles: ["7", "19"]
+    expected_calc_type: "personal_income_tax"
+    expected_calc_value: 967500
+  - id: Q092
+    domain: "Thuế & Tài chính"
+    difficulty: medium
+    question: "Lương 15 triệu đồng/tháng và có 1 người phụ thuộc thì có phải đóng thuế thu nhập cá nhân không, bao nhiêu?"
+    expected_so_hieu: ["109/2025/QH15", "65/2013/NĐ-CP"]
+    expected_articles: ["7", "19"]
+    expected_calc_type: "personal_income_tax"
+    expected_calc_value: 0
+  - id: Q093
+    domain: "Thuế & Tài chính"
+    difficulty: hard
+    question: "Thu nhập 50 triệu/tháng, có 2 người phụ thuộc, tính thuế thu nhập cá nhân phải đóng mỗi tháng?"
+    expected_so_hieu: ["109/2025/QH15", "65/2013/NĐ-CP"]
+    expected_articles: ["7", "19"]
+    expected_calc_type: "personal_income_tax"
+    expected_calc_value: 3426400
+  - id: Q094
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Tôi cho vay 100 triệu đồng trong 12 tháng, lãi suất tối đa hợp pháp theo Điều 468 BLDS 2015 thì tiền lãi tối đa là bao nhiêu?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["468"]
+    expected_calc_type: "loan_interest"
+    expected_calc_value: 20000000
+  - id: Q095
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Vay 50 triệu đồng với lãi suất thỏa thuận 36%/năm trong 6 tháng có vượt mức trần không và tiền lãi hợp pháp tối đa là bao nhiêu?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["468"]
+    expected_calc_type: "loan_interest"
+    expected_calc_value: 5000000
+  - id: Q096
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Cho vay 200 triệu đồng trong 6 tháng, tính tiền lãi tối đa được pháp luật công nhận?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["468"]
+    expected_calc_type: "loan_interest"
+    expected_calc_value: 20000000
+  - id: Q097
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Tôi khởi kiện tranh chấp tài sản trị giá 200 triệu đồng, án phí dân sự sơ thẩm là bao nhiêu?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["147"]
+    expected_calc_type: "civil_court_fee"
+    expected_calc_value: 10000000
+  - id: Q098
+    domain: "Dân sự"
+    difficulty: medium
+    question: "Tranh chấp hợp đồng trị giá 500 triệu đồng thì mức án phí dân sự sơ thẩm phải nộp là bao nhiêu?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["147"]
+    expected_calc_type: "civil_court_fee"
+    expected_calc_value: 24000000
+  - id: Q099
+    domain: "Dân sự"
+    difficulty: hard
+    question: "Khởi kiện đòi nợ 1,5 tỷ đồng thì án phí dân sự sơ thẩm tính thế nào?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["147"]
+    expected_calc_type: "civil_court_fee"
+    expected_calc_value: 57000000
+  - id: Q100
+    domain: "Dân sự"
+    difficulty: hard
+    question: "Tranh chấp tài sản giá trị 5 tỷ đồng, tính mức án phí dân sự sơ thẩm?"
+    expected_so_hieu: ["91/2015/QH13"]
+    expected_articles: ["147"]
+    expected_calc_type: "civil_court_fee"
+    expected_calc_value: 113000000

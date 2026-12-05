@@ -331,3 +331,51 @@ class DocumentRelation(Base):
 
     source_document = relationship("Document", foreign_keys=[source_document_id])
     target_document = relationship("Document", foreign_keys=[target_document_id])
+
+
+class ChatFeedback(Base):
+    """Đánh giá hữu ích / báo sai (👍 / 👎) của người dùng cho từng câu trả lời RAG."""
+
+    __tablename__ = "chat_feedbacks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    message_id = Column(String(64), nullable=True, index=True)
+    session_id = Column(Integer, nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    question = Column(Text, nullable=True)
+    answer_preview = Column(Text, nullable=True)
+    rating = Column(String(16), nullable=False, index=True)  # up | down
+    reason = Column(String(120), nullable=True)
+    comment = Column(Text, nullable=True)
+    created_at = Column(TZDateTime, default=utcnow, index=True)
+
+
+class QueryAuditLog(Base):
+    """Nhật ký giám sát truy vấn RAG (không lưu PII thô — tuân thủ Nghị định 13/2023/NĐ-CP)."""
+
+    __tablename__ = "query_audit_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    ip_hash = Column(String(32), nullable=False, index=True)
+    domain = Column(String(120), nullable=True, index=True)
+    latency_ms = Column(Float, default=0.0)
+    citations_count = Column(Integer, default=0)
+    is_out_of_scope = Column(Boolean, default=False, index=True)
+    pii_redacted = Column(Boolean, default=False, index=True)
+    blocked_injection = Column(Boolean, default=False, index=True)
+    created_at = Column(TZDateTime, default=utcnow, index=True)
+
+
+class ClientActivityEvent(Base):
+    """Nhật ký hoạt động của các tính năng Client (So sánh luật, Quét hợp đồng, Tính toán, Tạo đơn, Tin mới)."""
+
+    __tablename__ = "client_activity_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_type = Column(String(40), nullable=False, index=True)  # diff | contract_scan | calculator | form_docx | legal_updates
+    summary = Column(String(300), nullable=False, default="")
+    metadata_json = Column(JSONType, nullable=True)
+    latency_ms = Column(Float, default=0.0)
+    status = Column(String(20), default="ok", index=True)  # ok | error
+    created_at = Column(TZDateTime, default=utcnow, index=True)

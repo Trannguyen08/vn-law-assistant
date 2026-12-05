@@ -198,9 +198,17 @@ def test_query_understanding_with_mock_llm_colloquial_and_history():
         history=[{"role": "user", "content": "Tôi ký hợp đồng không xác định thời hạn với công ty"}],
     )
     assert res["used_fallback"] is False
-    assert res["applied_domain_filter"] == "Lao động"
+    assert res["predicted_domain"] == "Lao động"
+    assert res["applied_domain_filter"] is None
     assert "đơn phương chấm dứt hợp đồng lao động" in res["legal_query"].lower()
     assert len(res["search_queries"]) >= 3
+
+    res_explicit = qu.understand(
+        "thế còn sếp đuổi việc không báo trước thì sao?",
+        history=[{"role": "user", "content": "Tôi ký hợp đồng không xác định thời hạn với công ty"}],
+        explicit_domain="Lao động",
+    )
+    assert res_explicit["applied_domain_filter"] == "Lao động"
 
     # Test độ tin cậy thấp -> KHÔNG filter domain
     def mock_llm_low_conf(prompt: str, timeout: float) -> str:

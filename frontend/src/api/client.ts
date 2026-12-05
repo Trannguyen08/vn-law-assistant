@@ -1,7 +1,10 @@
 export const ADMIN_TOKEN_KEY = 'legalvn_admin_token'
 
 export function getAdminToken(): string {
-  return localStorage.getItem(ADMIN_TOKEN_KEY) || 'admin123'
+  const stored = localStorage.getItem(ADMIN_TOKEN_KEY)
+  if (stored && stored.trim()) return stored.trim()
+  // Chỉ dùng token mặc định khi chạy dev server cục bộ; production build yêu cầu Admin tự nhập token thật
+  return import.meta.env.DEV ? 'admin123' : ''
 }
 
 export function setAdminToken(token: string) {
@@ -20,7 +23,11 @@ export async function apiFetch<T = any>(
     headers['Content-Type'] = headers['Content-Type'] || 'application/json'
   }
   if (requireAuth) {
-    headers['X-Admin-Token'] = getAdminToken()
+    const tok = getAdminToken()
+    if (!tok) {
+      throw new Error('Chưa nhập Admin Token. Vui lòng bấm "Admin Token (Auth)" ở góc trái dưới.')
+    }
+    headers['X-Admin-Token'] = tok
   }
 
   const res = await fetch(url, { ...options, headers })
@@ -35,6 +42,29 @@ export async function apiFetch<T = any>(
     throw new Error(msg)
   }
   return res.json()
+}
+
+/** Tải file export qua Header X-Admin-Token (không lộ token trên query string URL / access log). */
+export async function downloadExportFile(exportId: number, filename?: string): Promise<void> {
+  const tok = getAdminToken()
+  if (!tok) {
+    throw new Error('Chưa nhập Admin Token.')
+  }
+  const res = await fetch(`/api/exports/${exportId}/download`, {
+    headers: { 'X-Admin-Token': tok },
+  })
+  if (!res.ok) {
+    throw new Error(`Không thể tải file (HTTP ${res.status})`)
+  }
+  const blob = await res.blob()
+  const blobUrl = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = blobUrl
+  a.download = filename || `legalvn_export_${exportId}`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 5000)
 }
 
 export function downloadExportUrl(exportId: number): string {

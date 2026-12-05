@@ -240,6 +240,20 @@ class QueryUnderstander:
             expanded = expand_query_with_synonyms(norm_q or question, self._synonyms)
             if expanded and expanded not in queries:
                 queries.append(expanded)
+            # Nếu câu hỏi khớp cụm pháp lý cốt lõi (vd: 'tự vệ' -> 'phòng vệ chính đáng', 'vượt quá giới hạn phòng vệ chính đáng'),
+            # sinh thêm 1 truy vấn tập trung thuần thuật ngữ pháp lý để kéo đủ cả Điều loại trừ TNHS lẫn Điều tội danh liên quan
+            low_q = (norm_q or question).lower()
+            extra_terms: List[str] = []
+            for entry in self._synonyms:
+                colloqs = entry.get("colloquial") or []
+                if any(c.lower() in low_q for c in colloqs):
+                    for t in (entry.get("legal") or [])[:2]:
+                        if t not in extra_terms:
+                            extra_terms.append(t)
+            if len(extra_terms) >= 2:
+                focused = " ".join(extra_terms[:4])
+                if focused not in queries:
+                    queries.append(focused)
         return {
             "original_question": question,
             "standalone_question": norm_q or question,

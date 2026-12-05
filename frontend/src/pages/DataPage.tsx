@@ -10,7 +10,7 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react'
-import { apiFetch, downloadExportUrl } from '../api/client'
+import { apiFetch, downloadExportFile } from '../api/client'
 
 export default function DataPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -76,7 +76,7 @@ export default function DataPage() {
       await loadExports()
       setTab('exports')
       if (created.length === 1) {
-        window.open(downloadExportUrl(created[0].id), '_blank')
+        await downloadExportFile(created[0].id, created[0].filename)
       }
     } catch (e: any) {
       alert(e.message)
@@ -440,12 +440,13 @@ export default function DataPage() {
                                 </div>
                               </div>
                             </div>
-                            <a
-                              href={downloadExportUrl(ex.id)}
+                            <button
+                              type="button"
+                              onClick={() => downloadExportFile(ex.id, ex.filename)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 font-medium"
                             >
                               <Download className="w-3.5 h-3.5" /> Tải xuống
-                            </a>
+                            </button>
                           </div>
                         ))
                       )}

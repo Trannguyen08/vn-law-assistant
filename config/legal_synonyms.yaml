@@ -3,8 +3,10 @@
 
 synonyms:
   # Lao động
-  - colloquial: ["đuổi việc", "sa thải", "cho nghỉ việc", "cắt hợp đồng"]
-    legal: ["đơn phương chấm dứt hợp đồng lao động", "kỷ luật sa thải", "thời hạn báo trước"]
+  - colloquial: ["đuổi việc không báo trước", "cho nghỉ việc không báo trước", "sa thải không báo trước", "bị đuổi việc", "đuổi việc", "cho nghỉ việc", "cắt hợp đồng"]
+    legal: ["quyền đơn phương chấm dứt hợp đồng lao động của người sử dụng lao động", "nghĩa vụ của người sử dụng lao động khi đơn phương chấm dứt hợp đồng lao động trái pháp luật", "thời hạn báo trước 45 ngày 30 ngày", "bồi thường ít nhất 02 tháng tiền lương"]
+  - colloquial: ["sa thải", "bị sa thải"]
+    legal: ["xử lý kỷ luật sa thải", "đơn phương chấm dứt hợp đồng lao động trái pháp luật", "Điều 125", "Điều 41"]
   - colloquial: ["xin nghỉ việc", "bỏ việc", "nghỉ ngang", "tự nghỉ"]
     legal: ["người lao động đơn phương chấm dứt hợp đồng lao động", "báo trước"]
   - colloquial: ["thử việc", "lương thử việc"]
@@ -27,6 +29,8 @@ synonyms:
     legal: ["chung sống như vợ chồng với người khác", "vi phạm chế độ hôn nhân một vợ một chồng"]
   - colloquial: ["vợ đang bầu", "mang bầu", "có thai", "mới sinh con"]
     legal: ["vợ đang có thai, sinh con hoặc đang nuôi con dưới 12 tháng tuổi"]
+  - colloquial: ["quyền nuôi con", "ai được quyền nuôi", "ai được nuôi con", "con nhỏ ai nuôi", "giành quyền nuôi con", "nuôi con khi ly hôn"]
+    legal: ["trông nom, chăm sóc, nuôi dưỡng, giáo dục con sau khi ly hôn", "con dưới 36 tháng tuổi", "từ đủ 07 tuổi", "Điều 81"]
   - colloquial: ["chia tài sản", "tài sản vợ chồng", "của chung"]
     legal: ["tài sản chung của vợ chồng", "chia tài sản khi ly hôn"]
 
@@ -39,6 +43,8 @@ synonyms:
     legal: ["thu hồi đất", "bồi thường, hỗ trợ, tái định cư"]
   - colloquial: ["chung cư", "nhà chung cư", "mua nhà ở xã hội"]
     legal: ["nhà ở", "sở hữu nhà ở", "dự án đầu tư xây dựng nhà ở"]
+  - colloquial: ["đuổi người thuê", "chủ nhà đuổi", "chủ nhà tự ý đuổi", "đòi nhà trước hạn"]
+    legal: ["đơn phương chấm dứt thực hiện hợp đồng thuê nhà ở", "báo trước ít nhất 30 ngày", "Luật Nhà ở"]
 
   # Dân sự & Sở hữu trí tuệ
   - colloquial: ["người lớn", "đủ tuổi chịu trách nhiệm"]
@@ -75,3 +81,21 @@ synonyms:
   # An ninh mạng
   - colloquial: ["bôi nhọ trên mạng", "tin giả", "xúc phạm trên facebook", "lừa đảo mạng"]
     legal: ["hành vi bị nghiêm cấm về an ninh mạng", "thông tin sai sự thật", "không gian mạng"]
+
+  # Hình sự & Tình huống đời thực
+  - colloquial: ["tự vệ", "chống trả", "đánh lại để tự vệ", "phòng vệ"]
+    legal: ["phòng vệ chính đáng", "vượt quá giới hạn phòng vệ chính đáng"]
+  - colloquial: ["vô tình", "lỡ tay", "không cố ý", "ngoài ý muốn"]
+    legal: ["vô ý", "sự kiện bất ngờ"]
+  - colloquial: ["đánh nhau", "đánh bị thương", "gây thương tích"]
+    legal: ["cố ý gây thương tích", "gây thương tích do vượt quá giới hạn phòng vệ chính đáng"]
+  - colloquial: ["làm chết người", "đánh chết người"]
+    legal: ["vô ý làm chết người", "giết người do vượt quá giới hạn phòng vệ chính đáng"]
+  - colloquial: ["lừa đảo", "lừa tiền", "bị lừa tiền"]
+    legal: ["tội lừa đảo chiếm đoạt tài sản"]
+  - colloquial: ["ăn trộm", "trộm cắp", "móc túi", "ăn cắp"]
+    legal: ["tội trộm cắp tài sản"]
+  - colloquial: ["cướp giật", "cướp đồ", "bị cướp"]
+    legal: ["tội cướp giật tài sản", "tội cướp tài sản"]
+  - colloquial: ["bồi thường", "đền bù thiệt hại"]
+    legal: ["bồi thường thiệt hại ngoài hợp đồng"]
