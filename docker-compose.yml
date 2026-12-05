@@ -1,14 +1,37 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: legalvn-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-legalvn}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-legalvn_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-legalvn}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-legalvn} -d ${POSTGRES_DB:-legalvn}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     container_name: legalvn-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       - DATA_DIR=/app/data
       - CONFIG_DIR=/app/config
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
     volumes:
       - ./data:/app/data
       - ./config:/app/config
@@ -26,3 +49,6 @@ services:
     ports:
       - "3000:80"
     restart: unless-stopped
+
+volumes:
+  postgres_data:

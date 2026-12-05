@@ -1,0 +1,81 @@
+# Cấu hình tập trung cho tầng truy hồi ngữ nghĩa (Semantic Retrieval) — LegalVN
+# Mọi tham số đều đặt tại đây, không hard-code trong source code.
+
+# Chế độ truy hồi mặc định: "semantic" (mới) | "legacy" (BM25 cũ để so sánh / rollback)
+mode: semantic
+
+chunking:
+  max_article_chars: 1800
+  max_clause_chars: 1400
+  keep_parent_article_chunk: true
+
+embedding:
+  # Model embedding tiếng Việt:
+  # - "intfloat/multilingual-e5-small" (nhanh trên CPU/laptop, 384-dim, tiếng Việt tốt)
+  # - "intfloat/multilingual-e5-base" hoặc "BAAI/bge-m3" (khi bật PyTorch CUDA trên GPU)
+  model_name: intfloat/multilingual-e5-small
+  device: auto  # auto | cuda | cpu
+  batch_size: 64
+  max_passage_chars: 900
+  query_prefix: "query: "
+  passage_prefix: "passage: "
+  normalize: true
+
+vector_store:
+  backend: faiss
+  index_filename: faiss_chunks.index
+  meta_filename: faiss_chunks_meta.json
+
+hybrid:
+  enable_vector: true
+  enable_bm25: true
+  rrf_k: 60
+  vector_weight: 1.0
+  bm25_weight: 1.0
+  vector_top_k: 40
+  bm25_top_k: 40
+  # Số ứng viên duy nhất (đã khử trùng theo Điều) đưa vào Reranker
+  fused_top_k: 14
+
+reranker:
+  enabled: true
+  # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt (đổi sang "BAAI/bge-reranker-v2-m3" khi có CUDA GPU)
+  model_name: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+  device: auto  # auto | cuda | cpu
+  batch_size: 8
+  max_length: 256
+  max_doc_chars: 360
+  input_top_k: 8
+  output_top_k: 5
+  # Lọc bỏ các trích dẫn nhiễu có điểm thấp hơn quá nhiều so với top 1 hoặc dưới ngưỡng tối thiểu
+  min_score: -8.0
+  max_score_drop_from_top: 4.5
+
+query_understanding:
+  enabled: true
+  enable_history_rewrite: true
+  enable_legal_rewrite: true
+  enable_multi_query: true
+  multi_query_count: 2
+  enable_domain_classification: true
+  # Nếu độ tin cậy >= 0.85 -> lọc cứng theo lĩnh vực (fallback toàn cục nếu < 2 kết quả)
+  domain_confidence_threshold: 0.85
+  enable_decompose_complex: true
+  enable_synonym_expansion: true
+  synonyms_file: config/legal_synonyms.yaml
+  llm_timeout_seconds: 8.0
+
+legal_rules:
+  prefer_effective_documents: true
+  effective_boost: 1.08
+  expired_penalty: 0.80
+  expand_parent_article: true
+  max_parent_chars: 2500
+
+llm:
+  provider: gemini
+  gemini_model: gemini-3.5-flash-lite
+  claude_model: claude-3-5-sonnet-20241022
+  temperature: 0.1
+  max_tokens: 1200
+  timeout_seconds: 15.0

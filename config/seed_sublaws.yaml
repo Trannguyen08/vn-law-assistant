@@ -1,0 +1,315 @@
+# Danh mục hạt giống Nghị định & Thông tư hướng dẫn trọng điểm (Plan 1 - Legal Graph)
+# Mỗi văn bản dưới luật gắn kèm quan hệ (guides / amends / replaces) tới Luật gốc tương ứng.
+
+sublaws:
+  - ten: Nghị định 168/2024/NĐ-CP quy định xử phạt vi phạm hành chính về trật tự, an toàn giao thông trong lĩnh vực giao thông đường bộ
+    so_hieu: 168/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Giao thông
+    tu_khoa: 168/2024/NĐ-CP xử phạt giao thông trừ điểm giấy phép lái xe
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 36/2024/QH15
+        target_ten: Luật Trật tự, an toàn giao thông đường bộ 2024
+        relation_type: guides
+        note: Quy định chi tiết mức phạt tiền và trừ điểm giấy phép lái xe thi hành Luật TTATGTĐB 2024.
+      - target_so_hieu: 100/2019/NĐ-CP
+        target_ten: Nghị định 100/2019/NĐ-CP xử phạt vi phạm hành chính giao thông đường bộ và đường sắt
+        relation_type: replaces
+        note: Thay thế các quy định xử phạt vi phạm hành chính giao thông đường bộ của NĐ 100/2019/NĐ-CP từ 01/01/2025.
+
+  - ten: Nghị định 100/2019/NĐ-CP quy định xử phạt vi phạm hành chính trong lĩnh vực giao thông đường bộ và đường sắt
+    so_hieu: 100/2019/NĐ-CP
+    nam: 2019
+    loai_van_ban: Nghị định
+    linh_vuc: Giao thông
+    tu_khoa: 100/2019/NĐ-CP xử phạt giao thông nồng độ cồn
+    nguon: vbpl
+    tinh_trang_hieu_luc: Hết hiệu lực một phần
+    relations:
+      - target_so_hieu: 23/2008/QH12
+        target_ten: Luật Giao thông đường bộ 2008
+        relation_type: guides
+        note: Hướng dẫn xử phạt vi phạm hành chính theo Luật Giao thông đường bộ 2008 (phần đường bộ đã được thay thế bởi NĐ 168/2024/NĐ-CP).
+
+  - ten: Nghị định 145/2020/NĐ-CP quy định chi tiết và hướng dẫn thi hành một số điều của Bộ luật Lao động về điều kiện lao động và quan hệ lao động
+    so_hieu: 145/2020/NĐ-CP
+    nam: 2020
+    loai_van_ban: Nghị định
+    linh_vuc: Lao động
+    tu_khoa: 145/2020/NĐ-CP hướng dẫn Bộ luật Lao động trợ cấp thôi việc nghỉ phép
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 45/2019/QH14
+        target_ten: Bộ Luật lao động số 45/2019/QH14
+        relation_type: guides
+        note: Hướng dẫn chi tiết hợp đồng lao động, trợ cấp thôi việc, thời giờ làm việc, nghỉ lễ, kỷ luật lao động.
+
+  - ten: Nghị định 12/2022/NĐ-CP quy định xử phạt vi phạm hành chính trong lĩnh vực lao động, bảo hiểm xã hội, người lao động Việt Nam đi làm việc ở nước ngoài
+    so_hieu: 12/2022/NĐ-CP
+    nam: 2022
+    loai_van_ban: Nghị định
+    linh_vuc: Lao động
+    tu_khoa: 12/2022/NĐ-CP xử phạt vi phạm lao động chậm trả lương đuổi việc trái luật
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 45/2019/QH14
+        target_ten: Bộ Luật lao động số 45/2019/QH14
+        relation_type: guides
+        note: Quy định mức xử phạt hành chính đối với người sử dụng lao động vi phạm BLLĐ 2019.
+
+  - ten: Nghị định 74/2024/NĐ-CP quy định mức lương tối thiểu đối với người lao động làm việc theo hợp đồng lao động
+    so_hieu: 74/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Lao động
+    tu_khoa: 74/2024/NĐ-CP lương tối thiểu vùng 2024
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 45/2019/QH14
+        target_ten: Bộ Luật lao động số 45/2019/QH14
+        relation_type: guides
+        note: Quy định mức lương tối thiểu tháng và giờ theo 4 vùng áp dụng từ 01/07/2024.
+
+  - ten: Nghị định 102/2024/NĐ-CP quy định chi tiết thi hành một số điều của Luật Đất đai
+    so_hieu: 102/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Đất đai
+    tu_khoa: 102/2024/NĐ-CP hướng dẫn Luật Đất đai 2024
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 31/2024/QH15
+        target_ten: Luật Đất đai 2024
+        relation_type: guides
+        note: Hướng dẫn chi tiết thi hành Luật Đất đai 2024.
+
+  - ten: Nghị định 101/2024/NĐ-CP quy định về điều tra cơ bản đất đai; đăng ký, cấp Giấy chứng nhận quyền sử dụng đất, quyền sở hữu tài sản gắn liền với đất
+    so_hieu: 101/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Đất đai
+    tu_khoa: 101/2024/NĐ-CP cấp sổ đỏ giấy chứng nhận quyền sử dụng đất
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 31/2024/QH15
+        target_ten: Luật Đất đai 2024
+        relation_type: guides
+        note: Hướng dẫn thủ tục đăng ký đất đai, tách thửa và cấp sổ đỏ theo Luật Đất đai 2024.
+
+  - ten: Nghị định 123/2024/NĐ-CP quy định về xử phạt vi phạm hành chính trong lĩnh vực đất đai
+    so_hieu: 123/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Đất đai
+    tu_khoa: 123/2024/NĐ-CP xử phạt vi phạm đất đai lấn chiếm đất
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 31/2024/QH15
+        target_ten: Luật Đất đai 2024
+        relation_type: guides
+        note: Quy định mức xử phạt hành chính đối với hành vi vi phạm pháp luật đất đai.
+
+  - ten: Nghị định 95/2024/NĐ-CP quy định chi tiết một số điều của Luật Nhà ở
+    so_hieu: 95/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Nhà ở & Bất động sản
+    tu_khoa: 95/2024/NĐ-CP hướng dẫn Luật Nhà ở 2023 chung cư hợp đồng thuê nhà
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 27/2023/QH15
+        target_ten: Luật Nhà ở số 27/2023/QH15
+        relation_type: guides
+        note: Quy định chi tiết quản lý, sử dụng, giao dịch nhà ở theo Luật Nhà ở 2023.
+
+  - ten: Nghị định 96/2024/NĐ-CP quy định chi tiết một số điều của Luật Kinh doanh bất động sản
+    so_hieu: 96/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Nhà ở & Bất động sản
+    tu_khoa: 96/2024/NĐ-CP hướng dẫn Luật Kinh doanh bất động sản 2023
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 29/2023/QH15
+        target_ten: Luật Kinh doanh bất động sản 2023
+        relation_type: guides
+        note: Hướng dẫn hợp đồng mẫu, điều kiện kinh doanh và sàn giao dịch bất động sản.
+
+  - ten: Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân
+    so_hieu: 13/2023/NĐ-CP
+    nam: 2023
+    loai_van_ban: Nghị định
+    linh_vuc: An ninh mạng & CNTT
+    tu_khoa: 13/2023/NĐ-CP bảo vệ dữ liệu cá nhân quyền chủ thể dữ liệu
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 24/2018/QH14
+        target_ten: Luật An ninh mạng 2018
+        relation_type: guides
+        note: Quy định chi tiết quyền và nghĩa vụ bảo vệ dữ liệu cá nhân tại Việt Nam.
+
+  - ten: Nghị định 53/2022/NĐ-CP quy định chi tiết một số điều của Luật An ninh mạng
+    so_hieu: 53/2022/NĐ-CP
+    nam: 2022
+    loai_van_ban: Nghị định
+    linh_vuc: An ninh mạng & CNTT
+    tu_khoa: 53/2022/NĐ-CP hướng dẫn Luật An ninh mạng lưu trữ dữ liệu
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 24/2018/QH14
+        target_ten: Luật An ninh mạng 2018
+        relation_type: guides
+        note: Quy định chi tiết trình tự bảo vệ an ninh mạng và lưu trữ dữ liệu tại Việt Nam.
+
+  - ten: Nghị định 01/2021/NĐ-CP về đăng ký doanh nghiệp
+    so_hieu: 01/2021/NĐ-CP
+    nam: 2021
+    loai_van_ban: Nghị định
+    linh_vuc: Doanh nghiệp & Đầu tư
+    tu_khoa: 01/2021/NĐ-CP đăng ký doanh nghiệp thành lập công ty hộ kinh doanh
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 59/2020/QH14
+        target_ten: Luật Doanh nghiệp 2020
+        relation_type: guides
+        note: Hướng dẫn thủ tục thành lập, thay đổi đăng ký doanh nghiệp và hộ kinh doanh.
+
+  - ten: Nghị định 122/2021/NĐ-CP quy định về xử phạt vi phạm hành chính trong lĩnh vực kế hoạch và đầu tư
+    so_hieu: 122/2021/NĐ-CP
+    nam: 2021
+    loai_van_ban: Nghị định
+    linh_vuc: Doanh nghiệp & Đầu tư
+    tu_khoa: 122/2021/NĐ-CP xử phạt vi phạm doanh nghiệp đầu tư
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 59/2020/QH14
+        target_ten: Luật Doanh nghiệp 2020
+        relation_type: guides
+        note: Quy định mức xử phạt hành chính về đăng ký và hoạt động doanh nghiệp.
+
+  - ten: Nghị định 126/2020/NĐ-CP quy định chi tiết một số điều của Luật Quản lý thuế
+    so_hieu: 126/2020/NĐ-CP
+    nam: 2020
+    loai_van_ban: Nghị định
+    linh_vuc: Thuế & Tài chính
+    tu_khoa: 126/2020/NĐ-CP quản lý thuế khai thuế quyết toán thuế TNCN
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 38/2019/QH14
+        target_ten: Luật Quản lý thuế 2019
+        relation_type: guides
+        note: Hướng dẫn khai thuế, nộp thuế, quyết toán thuế và cưỡng chế thuế.
+
+  - ten: Nghị định 125/2020/NĐ-CP quy định xử phạt vi phạm hành chính về thuế, hóa đơn
+    so_hieu: 125/2020/NĐ-CP
+    nam: 2020
+    loai_van_ban: Nghị định
+    linh_vuc: Thuế & Tài chính
+    tu_khoa: 125/2020/NĐ-CP xử phạt vi phạm thuế hóa đơn điện tử
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 38/2019/QH14
+        target_ten: Luật Quản lý thuế 2019
+        relation_type: guides
+        note: Quy định mức phạt chậm nộp tờ khai, khai sai thuế và vi phạm hóa đơn.
+
+  - ten: Thông tư 111/2013/TT-BTC hướng dẫn thực hiện Luật Thuế thu nhập cá nhân
+    so_hieu: 111/2013/TT-BTC
+    nam: 2013
+    loai_van_ban: Thông tư
+    linh_vuc: Thuế & Tài chính
+    tu_khoa: 111/2013/TT-BTC thuế thu nhập cá nhân giảm trừ gia cảnh biểu thuế lũy tiến
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 04/2007/QH12
+        target_ten: Luật Thuế thu nhập cá nhân
+        relation_type: guides
+        note: Hướng dẫn cách tính thuế TNCN, thu nhập chịu thuế và các khoản giảm trừ.
+
+  - ten: Thông tư 80/2021/TT-BTC hướng dẫn thi hành một số điều của Luật Quản lý thuế và Nghị định 126/2020/NĐ-CP
+    so_hieu: 80/2021/TT-BTC
+    nam: 2021
+    loai_van_ban: Thông tư
+    linh_vuc: Thuế & Tài chính
+    tu_khoa: 80/2021/TT-BTC hướng dẫn quản lý thuế hoàn thuế
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 126/2020/NĐ-CP
+        target_ten: Nghị định 126/2020/NĐ-CP quy định chi tiết một số điều của Luật Quản lý thuế
+        relation_type: guides
+        note: Hướng dẫn biểu mẫu và quy trình khai, hoàn thuế theo NĐ 126/2020/NĐ-CP.
+
+  - ten: Nghị định 123/2015/NĐ-CP quy định chi tiết một số điều và biện pháp thi hành Luật Hộ tịch
+    so_hieu: 123/2015/NĐ-CP
+    nam: 2015
+    loai_van_ban: Nghị định
+    linh_vuc: Hôn nhân & Gia đình
+    tu_khoa: 123/2015/NĐ-CP đăng ký kết hôn khai sinh hộ tịch
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 52/2014/QH13
+        target_ten: Luật Hôn nhân và gia đình 2014
+        relation_type: guides
+        note: Quy định thủ tục đăng ký kết hôn, xác nhận tình trạng hôn nhân và khai sinh.
+
+  - ten: Nghị định 82/2020/NĐ-CP quy định xử phạt vi phạm hành chính trong lĩnh vực bổ trợ tư pháp, hành chính tư pháp, hôn nhân và gia đình
+    so_hieu: 82/2020/NĐ-CP
+    nam: 2020
+    loai_van_ban: Nghị định
+    linh_vuc: Hôn nhân & Gia đình
+    tu_khoa: 82/2020/NĐ-CP xử phạt vi phạm hôn nhân gia đình ngoại tình tảo hôn
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 52/2014/QH13
+        target_ten: Luật Hôn nhân và gia đình 2014
+        relation_type: guides
+        note: Quy định mức xử phạt vi phạm chế độ hôn nhân một vợ một chồng, tảo hôn, ly hôn giả tạo.
+
+  - ten: Nghị định 70/2024/NĐ-CP quy định chi tiết một số điều và biện pháp thi hành Luật Căn cước
+    so_hieu: 70/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Hành chính & Cư trú
+    tu_khoa: 70/2024/NĐ-CP hướng dẫn Luật Căn cước 2023 VNeID
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 26/2023/QH15
+        target_ten: Luật Căn cước 2023
+        relation_type: guides
+        note: Hướng dẫn cấp, đổi, cấp lại thẻ căn cước và tích hợp thông tin trên căn cước điện tử.
+
+  - ten: Nghị định 55/2024/NĐ-CP quy định chi tiết một số điều của Luật Bảo vệ quyền lợi người tiêu dùng
+    so_hieu: 55/2024/NĐ-CP
+    nam: 2024
+    loai_van_ban: Nghị định
+    linh_vuc: Thương mại & Tiêu dùng
+    tu_khoa: 55/2024/NĐ-CP bảo vệ quyền lợi người tiêu dùng giao dịch trực tuyến
+    nguon: vbpl
+    tinh_trang_hieu_luc: Còn hiệu lực
+    relations:
+      - target_so_hieu: 19/2023/QH15
+        target_ten: Luật Bảo vệ quyền lợi người tiêu dùng 2023
+        relation_type: guides
+        note: Quy định chi tiết bảo vệ người tiêu dùng trong giao dịch từ xa, thương mại điện tử và thu hồi hàng hóa khuyết tật.

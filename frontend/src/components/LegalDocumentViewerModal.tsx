@@ -1,72 +1,105 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
-  ChevronLeft,
-  ChevronRight,
   Download,
   ExternalLink,
-  FileCheck2,
   FileText,
   Highlighter,
-  Info,
   Landmark,
   Loader2,
+  Search,
   X,
 } from 'lucide-react'
 
-interface DocBlock {
-  block_id: string
-  level: string
-  so_thu_tu: string
-  heading: string
-  text: string
-  is_highlighted: boolean
-  is_primary: boolean
-  matched_terms: string[]
+const PDF_INFO_CACHE = new Map<string, Promise<OfficialPdfInfo>>()
+const PDF_INFO_SYNC_CACHE = new Map<string, OfficialPdfInfo>()
+
+function _buildPdfCacheKey(documentId: number, articles: string[] = []): { key: string; qs: string } {
+  const params = new URLSearchParams()
+  const cleanArts = Array.from(new Set(articles.map((a) => a.trim()).filter(Boolean)))
+  if (cleanArts.length > 0) params.set('articles', cleanArts.join(','))
+  const qs = params.toString()
+  return { key: `${documentId}:${qs}`, qs }
 }
 
-interface DocPage {
-  page_number: number
-  blocks: DocBlock[]
+export function getCachedOfficialPdfInfoSync(
+  documentId: number,
+  articles: string[] = [],
+): OfficialPdfInfo | null {
+  const { key } = _buildPdfCacheKey(documentId, articles)
+  return PDF_INFO_SYNC_CACHE.get(key) || null
+}
+
+export function prefetchOfficialPdfInfo(documentId: number, articles: string[] = []): Promise<OfficialPdfInfo> {
+  const { key, qs } = _buildPdfCacheKey(documentId, articles)
+  const existing = PDF_INFO_CACHE.get(key)
+  if (existing) return existing
+
+  const req = fetch(`/api/chat/document/${documentId}/official-pdf-info?${qs}`)
+    .then((r) => (r.ok ? r.json() : { found: false }))
+    .then((info: OfficialPdfInfo) => {
+      if (info?.found) {
+        if (!info.has_estimated) {
+          PDF_INFO_SYNC_CACHE.set(key, info)
+        } else {
+          // Nếu đang là vị trí ước lượng trên PDF scan -> xóa khỏi promise cache sau 2s để lần sau lấy tọa độ OCR chính xác!
+          setTimeout(() => PDF_INFO_CACHE.delete(key), 2000)
+        }
+        // Tải sẵn ảnh PNG của 2 trang đầu chứa đoạn highlight vào cache trình duyệt (đúng pdf_variant!)
+        const variantParam = info.pdf_variant ? `&variant=${info.pdf_variant}` : ''
+        const seen = new Set<number>()
+        for (const h of (info.highlights || []).slice(0, 2)) {
+          const pno = h?.page_number
+          if (pno && !seen.has(pno)) {
+            seen.add(pno)
+            const preImg = new Image()
+            preImg.src = `/api/chat/document/${documentId}/official-pdf-page/${pno}?${qs}${variantParam}`
+          }
+        }
+      }
+      return info
+    })
+    .catch(() => ({ found: false }))
+
+  PDF_INFO_CACHE.set(key, req)
+  if (PDF_INFO_CACHE.size > 40) {
+    const firstKey = PDF_INFO_CACHE.keys().next().value
+    if (firstKey) {
+      PDF_INFO_CACHE.delete(firstKey)
+      PDF_INFO_SYNC_CACHE.delete(firstKey)
+    }
+  }
+  return req
 }
 
 interface HighlightItem {
   id: string
   page_number: number
-  block_id?: string
   article_so: string
   heading: string
   excerpt: string
   is_primary: boolean
-  matched_terms?: string[]
 }
 
-interface OfficialDocPayload {
-  document: {
-    id: number
-    ten: string
-    so_hieu?: string
-    loai_van_ban?: string
-    co_quan_ban_hanh?: string
-    ngay_ban_hanh?: string
-    ngay_hieu_luc?: string
-    tinh_trang_hieu_luc?: string
-    linh_vuc?: string
-    url: string
-    total_articles: number
-  }
-  total_pages: number
-  match_terms: string[]
-  highlights: HighlightItem[]
-  pages: DocPage[]
+interface DocMeta {
+  id: number
+  ten: string
+  so_hieu?: string
+  loai_van_ban?: string
+  co_quan_ban_hanh?: string
+  url?: string
 }
 
 interface OfficialPdfInfo {
   found: boolean
+  document?: DocMeta
   source?: string
+  pdf_variant?: 'official' | 'unicode'
   official_pdf_url?: string
   chinhphu_page_url?: string
   total_pages?: number
   is_scanned?: boolean
+  has_estimated?: boolean
   file_size?: number
   highlights?: HighlightItem[]
 }
@@ -79,32 +112,131 @@ interface Props {
   onClose: () => void
 }
 
-function escapeRegExp(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function getSourceHost(url?: string): string {
+  if (!url) return 'Nguồn gốc'
+  try {
+    return new URL(url).hostname.replace(/^www\./, '') || 'Nguồn gốc'
+  } catch {
+    return 'Nguồn gốc'
+  }
 }
 
-function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
-  if (!text) return null
-  const validTerms = terms.filter((t) => t && t.trim().length >= 2).sort((a, b) => b.length - a.length)
-  if (validTerms.length === 0) return <>{text}</>
+/**
+ * Trang PDF lazy-load khi cuộn vào vùng nhìn thấy (IntersectionObserver),
+ * giúp cuộn dọc liên tục mượt mà cho cả file PDF 80-150 trang.
+ */
+function LazyPdfPage({
+  pageNumber,
+  totalPages,
+  documentId,
+  queryParamsStr,
+  isHighlightedPage,
+  forceLoad,
+  readyToObserve,
+  onBecomeVisible,
+  registerRef,
+}: {
+  pageNumber: number
+  totalPages: number
+  documentId: number
+  queryParamsStr: string
+  isHighlightedPage: boolean
+  forceLoad: boolean
+  readyToObserve: boolean
+  onBecomeVisible: (pno: number) => void
+  registerRef: (pno: number, el: HTMLDivElement | null) => void
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [shouldLoad, setShouldLoad] = useState(forceLoad)
+  const [loaded, setLoaded] = useState(false)
 
-  const regex = new RegExp(`(${validTerms.map(escapeRegExp).join('|')})`, 'gi')
-  const parts = text.split(regex)
+  useEffect(() => {
+    if (forceLoad) setShouldLoad(true)
+  }, [forceLoad])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || !readyToObserve) return
+
+    const loadObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setShouldLoad(true)
+        }
+      },
+      { rootMargin: '700px 0px' },
+    )
+    loadObserver.observe(el)
+
+    const activeObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onBecomeVisible(pageNumber)
+        }
+      },
+      { threshold: 0.45 },
+    )
+    activeObserver.observe(el)
+
+    return () => {
+      loadObserver.disconnect()
+      activeObserver.disconnect()
+    }
+  }, [pageNumber, readyToObserve, onBecomeVisible])
+
+  const imgSrc = `/api/chat/document/${documentId}/official-pdf-page/${pageNumber}?${queryParamsStr}`
+
   return (
-    <>
-      {parts.map((part, i) =>
-        i % 2 === 1 ? (
-          <mark
-            key={i}
-            className="bg-yellow-300 text-slate-950 px-0.5 rounded font-semibold shadow-[0_1px_0_rgba(234,179,8,0.6)]"
-          >
-            {part}
-          </mark>
+    <div
+      ref={(el) => {
+        containerRef.current = el
+        registerRef(pageNumber, el)
+      }}
+      className={`mx-auto w-full max-w-[860px] bg-white rounded-lg shadow-md border overflow-hidden transition ${
+        isHighlightedPage ? 'border-amber-400 ring-2 ring-amber-300/60' : 'border-slate-300'
+      }`}
+    >
+      {/* Nhãn số trang gọn phía trên tờ PDF */}
+      <div
+        className={`px-4 py-1.5 text-xs font-semibold flex items-center justify-between border-b ${
+          isHighlightedPage
+            ? 'bg-amber-50 text-slate-900 border-amber-200'
+            : 'bg-slate-50 text-slate-600 border-slate-200'
+        }`}
+      >
+        <span>
+          Trang {pageNumber} / {totalPages}
+        </span>
+        {isHighlightedPage && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700">
+            <Highlighter className="w-3.5 h-3.5 text-amber-500" />
+            Có đoạn trích dẫn
+          </span>
+        )}
+      </div>
+
+      {/* Nội dung ảnh trang PDF chính gốc */}
+      <div className="relative bg-white min-h-[560px] sm:min-h-[960px] flex items-center justify-center">
+        {shouldLoad ? (
+          <>
+            {!loaded && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-500 bg-white">
+                <Loader2 className="w-6 h-6 animate-spin text-blue-700" />
+                <span className="text-xs">Đang hiển thị trang {pageNumber}...</span>
+              </div>
+            )}
+            <img
+              src={imgSrc}
+              alt={`Trang ${pageNumber}`}
+              onLoad={() => setLoaded(true)}
+              className={`w-full h-auto block transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+            />
+          </>
         ) : (
-          <span key={i}>{part}</span>
-        ),
-      )}
-    </>
+          <div className="text-xs text-slate-400">Trang {pageNumber}</div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -115,549 +247,455 @@ export default function LegalDocumentViewerModal({
   initialArticle,
   onClose,
 }: Props) {
-  const [viewMode, setViewMode] = useState<'official_pdf' | 'vbpl_text'>('official_pdf')
-  const [data, setData] = useState<OfficialDocPayload | null>(null)
-  const [pdfInfo, setPdfInfo] = useState<OfficialPdfInfo | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [loadingPdf, setLoadingPdf] = useState(true)
-  const [error, setError] = useState('')
-  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null)
-  const [currentPage, setCurrentPage] = useState(1)
-  const [pdfPage, setPdfPage] = useState(1)
+  const syncInit = getCachedOfficialPdfInfoSync(documentId, articles)
+  const initHits = syncInit?.highlights || []
+  const initTarget =
+    (initialArticle &&
+      initHits.find((h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase())) ||
+    initHits[0]
+
+  const [docMeta, setDocMeta] = useState<DocMeta | null>(syncInit?.document || null)
+  const [pdfInfo, setPdfInfo] = useState<OfficialPdfInfo | null>(syncInit)
+  const [loading, setLoading] = useState(!syncInit)
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(initTarget?.id || null)
+  const [visiblePage, setVisiblePage] = useState(initTarget?.page_number || 1)
+  const [initialJumpDone, setInitialJumpDone] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findLoading, setFindLoading] = useState(false)
+  const [findResults, setFindResults] = useState<
+    { page_number: number; count: number; snippet: string; article_so?: string }[] | null
+  >(null)
 
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({})
-  const blockRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const findInputRef = useRef<HTMLInputElement | null>(null)
+
+  // Chỉ truyền danh sách Điều trích dẫn (kèm đúng pdf_variant để trang PNG khớp 100% với page_number của official-pdf-info!)
+  const pageImgParamsStr = useMemo(() => {
+    const params = new URLSearchParams()
+    const cleanArts = Array.from(new Set(articles.map((a) => a.trim()).filter(Boolean)))
+    if (cleanArts.length > 0) params.set('articles', cleanArts.join(','))
+    if (pdfInfo?.pdf_variant) params.set('variant', pdfInfo.pdf_variant)
+    return params.toString()
+  }, [articles.join(','), pdfInfo?.pdf_variant])
 
   const queryParamsStr = useMemo(() => {
     const params = new URLSearchParams()
-    if (articles.length > 0) params.set('articles', articles.join(','))
-    if (query) params.set('q', query)
+    const cleanArts = Array.from(new Set(articles.map((a) => a.trim()).filter(Boolean)))
+    if (cleanArts.length > 0) params.set('articles', cleanArts.join(','))
     return params.toString()
-  }, [articles.join(','), query])
+  }, [articles.join(',')])
 
   useEffect(() => {
-    setLoading(true)
-    setLoadingPdf(true)
-    setError('')
+    let cancelled = false
+    const cached = getCachedOfficialPdfInfoSync(documentId, articles)
+    if (cached) {
+      if (cached.document) setDocMeta(cached.document)
+      setPdfInfo(cached)
+      const hits = cached.highlights || []
+      if (hits.length > 0) {
+        const target =
+          (initialArticle &&
+            hits.find((h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase())) ||
+          hits[0]
+        setActiveHighlightId(target.id)
+        setVisiblePage(target.page_number)
+      } else {
+        setVisiblePage(1)
+      }
+      setLoading(false)
+      setInitialJumpDone(false)
+      return () => {
+        cancelled = true
+      }
+    }
 
-    // 1. Tải toàn văn gốc từ vbpl.vn (có highlight chính xác từng từ)
-    fetch(`/api/chat/document/${documentId}/pages?${queryParamsStr}`)
-      .then((r) => {
-        if (!r.ok) throw new Error('Không thể tải nội dung văn bản.')
-        return r.json()
-      })
-      .then((payload: OfficialDocPayload) => {
-        setData(payload)
-        if (payload.highlights.length > 0) {
+    setLoading(true)
+    setInitialJumpDone(false)
+
+    // Dùng cache prefetch (nếu đang tải nền lúc AI trả lời -> dùng chung promise, không gọi lại!)
+    prefetchOfficialPdfInfo(documentId, articles)
+      .then((info: OfficialPdfInfo) => {
+        if (cancelled) return
+        if (info.document) setDocMeta(info.document)
+        setPdfInfo(info)
+        const hits = info.highlights || []
+        if (hits.length > 0) {
           const target =
             (initialArticle &&
-              payload.highlights.find(
-                (h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase(),
-              )) ||
-            payload.highlights[0]
+              hits.find((h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase())) ||
+            hits[0]
           setActiveHighlightId(target.id)
-          setCurrentPage(target.page_number)
-        }
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false))
-
-    // 2. Tải file PDF chính gốc có dấu đỏ từ vanban.chinhphu.vn
-    fetch(`/api/chat/document/${documentId}/official-pdf-info?${queryParamsStr}`)
-      .then((r) => (r.ok ? r.json() : { found: false }))
-      .then((info: OfficialPdfInfo) => {
-        setPdfInfo(info)
-        if (info.found) {
-          setViewMode('official_pdf')
-          const firstHit =
-            (initialArticle &&
-              info.highlights?.find(
-                (h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase(),
-              )) ||
-            info.highlights?.[0]
-          setPdfPage(firstHit?.page_number || 1)
+          setVisiblePage(target.page_number)
         } else {
-          setViewMode('vbpl_text')
+          setVisiblePage(1)
         }
       })
       .catch(() => {
-        setPdfInfo({ found: false })
-        setViewMode('vbpl_text')
+        if (!cancelled) setPdfInfo({ found: false })
       })
-      .finally(() => setLoadingPdf(false))
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [documentId, queryParamsStr, initialArticle])
 
-  // Cuộn tới đoạn highlight khi chuyển sang tab toàn văn vbpl.vn
-  useEffect(() => {
-    if (viewMode === 'vbpl_text' && data && activeHighlightId) {
-      const target = data.highlights.find((h) => h.id === activeHighlightId)
-      if (target?.block_id) {
-        setTimeout(() => {
-          blockRefs.current[target.block_id!]?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        }, 120)
+  const handleCtrlFSearch = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const q = findQuery.trim()
+    if (!q) {
+      setFindResults(null)
+      return
+    }
+    setFindLoading(true)
+    try {
+      const r = await fetch(`/api/chat/document/${documentId}/search?q=${encodeURIComponent(q)}`)
+      const data = await r.json()
+      const matches = data?.matches || []
+      setFindResults(matches)
+      if (matches.length > 0) {
+        scrollToPage(matches[0].page_number)
       }
+    } catch {
+      setFindResults([])
+    } finally {
+      setFindLoading(false)
     }
-  }, [viewMode, data, activeHighlightId])
-
-  const highlightedPages = useMemo(() => {
-    if (!data) return []
-    const map = new Map<number, number>()
-    for (const h of data.highlights) {
-      map.set(h.page_number, (map.get(h.page_number) || 0) + 1)
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0] - b[0])
-  }, [data])
-
-  const pdfHighlightedPages = useMemo(() => {
-    if (!pdfInfo?.highlights) return []
-    const map = new Map<number, number>()
-    for (const h of pdfInfo.highlights) {
-      map.set(h.page_number, (map.get(h.page_number) || 0) + 1)
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0] - b[0])
-  }, [pdfInfo])
-
-  const jumpToHighlight = (h: HighlightItem) => {
-    setActiveHighlightId(h.id)
-    setCurrentPage(h.page_number)
-    const el = (h.block_id ? blockRefs.current[h.block_id] : null) || pageRefs.current[h.page_number]
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
-  const jumpToPage = (pageNum: number) => {
-    setCurrentPage(pageNum)
+  // Nếu PDF scan đang dùng trang ước lượng trong lúc OCR nền chạy -> tự cập nhật lại 1 lần sau 2.5s để nhảy đúng trang & hiện vệt vàng
+  useEffect(() => {
+    if (!pdfInfo?.has_estimated) return
+    const timer = setTimeout(() => {
+      fetch(`/api/chat/document/${documentId}/official-pdf-info?${queryParamsStr}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((fresh: OfficialPdfInfo | null) => {
+          if (fresh?.found && !fresh.has_estimated) {
+            setPdfInfo(fresh)
+            const hits = fresh.highlights || []
+            const target =
+              (initialArticle &&
+                hits.find((h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase())) ||
+              hits[0]
+            if (target) {
+              setActiveHighlightId(target.id)
+              setVisiblePage(target.page_number)
+              setTimeout(() => {
+                pageRefs.current[target.page_number]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }, 80)
+            }
+          }
+        })
+        .catch(() => {})
+    }, 2500)
+    return () => clearTimeout(timer)
+  }, [pdfInfo?.has_estimated, documentId, queryParamsStr, initialArticle])
+
+  // Tự động cuộn thẳng tới trang chứa Điều trích dẫn đầu tiên sau khi mount danh sách trang
+  useEffect(() => {
+    if (!loading && pdfInfo?.found && !initialJumpDone) {
+      const hits = pdfInfo.highlights || []
+      const targetPage =
+        (activeHighlightId && hits.find((h) => h.id === activeHighlightId)?.page_number) ||
+        hits[0]?.page_number ||
+        1
+      if (targetPage > 1) {
+        setTimeout(() => {
+          pageRefs.current[targetPage]?.scrollIntoView({ behavior: 'auto', block: 'start' })
+        }, 80)
+      }
+      setInitialJumpDone(true)
+    }
+  }, [loading, pdfInfo, activeHighlightId, initialJumpDone])
+
+  // Đóng modal bằng Escape & hỗ trợ phím tắt Ctrl+F nhảy thẳng vào ô tìm kiếm trong văn bản
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        findInputRef.current?.focus()
+        findInputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const highlights = pdfInfo?.highlights || []
+  const highlightedPageSet = useMemo(() => new Set(highlights.map((h) => h.page_number)), [highlights])
+  const totalPages = pdfInfo?.total_pages || 0
+  const pageNumbers = useMemo(
+    () => Array.from({ length: totalPages }, (_, i) => i + 1),
+    [totalPages],
+  )
+
+  const scrollToPage = (pageNum: number, highlightId?: string) => {
+    if (highlightId) setActiveHighlightId(highlightId)
+    setVisiblePage(pageNum)
     pageRefs.current[pageNum]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const totalPdfPages = pdfInfo?.total_pages || 1
   const pdfDownloadHref = `/api/chat/document/${documentId}/pdf?${queryParamsStr}`
+  const sourceUrl = pdfInfo?.official_pdf_url || pdfInfo?.chinhphu_page_url || docMeta?.url
+  const isOfficialPortalSource =
+    pdfInfo?.source === 'congbao.chinhphu.vn' ||
+    pdfInfo?.source === 'vanban.chinhphu.vn' ||
+    Boolean(pdfInfo?.official_pdf_url && /\.pdf(\?|$)/i.test(pdfInfo.official_pdf_url))
+  const isViewingOfficialFile = isOfficialPortalSource && pdfInfo?.pdf_variant !== 'unicode'
 
-  return (
-    <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4">
-      <div className="bg-slate-100 rounded-2xl w-full max-w-7xl h-[93vh] shadow-2xl border border-slate-300 flex flex-col overflow-hidden">
-        {/* Top Toolbar */}
-        <div className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-red-700/90 border border-amber-400/50 flex items-center justify-center shrink-0">
+  return createPortal(
+    <div className="fixed inset-0 !m-0 bg-slate-900/75 backdrop-blur-sm z-[100] flex items-center justify-center p-2 sm:p-4">
+      <div className="bg-white rounded-2xl w-full max-w-[1320px] h-[94vh] shadow-2xl border border-slate-300 flex flex-col overflow-hidden">
+        {/* Top Toolbar — Bảng màu thống nhất: Đen, Đỏ, Xanh, Trắng, Vàng */}
+        <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0 border-b border-slate-800">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-lg bg-red-700 flex items-center justify-center shrink-0">
               <Landmark className="w-5 h-5 text-amber-300" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                  Văn bản chính thức — {data?.document.co_quan_ban_hanh || 'Quốc hội'}
-                </span>
-                {data?.document.so_hieu && (
-                  <span className="text-xs text-slate-300 font-mono">Số: {data.document.so_hieu}</span>
+                {isViewingOfficialFile ? (
+                  <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-red-700 text-white">
+                    Bản PDF chính gốc
+                  </span>
+                ) : isOfficialPortalSource ? (
+                  <span
+                    title="Hiển thị bản điện tử Unicode để highlight chính xác 100%; bấm 'Tải PDF gốc' để tải bản gốc từ Chính phủ/Công báo"
+                    className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-700 text-white"
+                  >
+                    Bản tra cứu nhanh
+                  </span>
+                ) : (
+                  <span
+                    title="Văn bản được dựng từ toàn văn chính thức trong CSDL Quốc gia (chưa có file PDF scan trên cổng Chính phủ)"
+                    className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-700 text-slate-100"
+                  >
+                    Bản điện tử CSDL
+                  </span>
+                )}
+                {docMeta?.so_hieu && (
+                  <span className="text-xs text-amber-300 font-mono font-semibold">{docMeta.so_hieu}</span>
+                )}
+                {totalPages > 0 && (
+                  <span className="text-xs text-slate-300 font-medium">
+                    • Trang {visiblePage} / {totalPages}
+                  </span>
                 )}
               </div>
-              <h3 className="font-bold text-sm sm:text-base truncate mt-0.5">
-                {data?.document.ten || 'Đang tải văn bản pháp luật...'}
+              <h3 className="font-bold text-sm sm:text-base text-white truncate mt-0.5">
+                {docMeta?.ten || 'Đang tải văn bản pháp luật...'}
               </h3>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Mode Switcher */}
-            <div className="flex bg-slate-800 p-1 rounded-lg border border-slate-700 text-xs">
-              <button
-                onClick={() => setViewMode('official_pdf')}
-                disabled={!loadingPdf && !pdfInfo?.found}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold transition ${
-                  viewMode === 'official_pdf'
-                    ? 'bg-red-600 text-white shadow'
-                    : 'text-slate-300 hover:text-white disabled:opacity-40'
-                }`}
-              >
-                <FileCheck2 className="w-3.5 h-3.5" />
-                PDF chính gốc (dấu đỏ)
-              </button>
-              <button
-                onClick={() => setViewMode('vbpl_text')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold transition ${
-                  viewMode === 'vbpl_text'
-                    ? 'bg-amber-500 text-slate-950 shadow'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Highlighter className="w-3.5 h-3.5" />
-                Toàn văn vbpl.vn (Highlight)
-              </button>
-            </div>
-
+          <div className="flex items-center gap-2 shrink-0">
             <a
-              href={pdfInfo?.official_pdf_url || pdfDownloadHref}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-xs transition"
+              href={pdfDownloadHref}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition"
             >
-              <Download className="w-3.5 h-3.5" />
-              {pdfInfo?.found ? 'Tải PDF gốc (.signed.pdf)' : 'Tải PDF'}
+              <Download className="w-4 h-4" />
+              {isOfficialPortalSource ? 'Tải PDF gốc' : 'Tải PDF'}
             </a>
-
-            {data?.document.url && (
+            {sourceUrl && (
               <a
-                href={data.document.url}
+                href={sourceUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs transition"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition"
               >
+                {getSourceHost(sourceUrl)}
                 <ExternalLink className="w-3.5 h-3.5" />
-                vbpl.vn
               </a>
             )}
-
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white"
-              title="Đóng"
+              title="Đóng (Esc)"
+              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Body */}
-        {loading && loadingPdf ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-slate-500 gap-2">
-            <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-            <span className="text-sm">Đang tải file PDF chính gốc của Quốc hội từ Cổng TTĐT Chính phủ...</span>
-          </div>
-        ) : error && !pdfInfo?.found ? (
-          <div className="flex-1 flex items-center justify-center text-red-600 p-6 text-sm">{error}</div>
-        ) : viewMode === 'official_pdf' && pdfInfo?.found ? (
-          /* ===================== TAB 1: REAL OFFICIAL SIGNED PDF ===================== */
-          <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-            {/* Left Sidebar: Highlight / Page list on Official PDF */}
-            <aside className="w-full md:w-80 lg:w-96 bg-white border-b md:border-b-0 md:border-r border-slate-200 flex flex-col shrink-0 max-h-60 md:max-h-none">
-              <div className="p-3.5 border-b border-slate-200 bg-red-50/70">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-red-900 uppercase">
-                    <FileCheck2 className="w-4 h-4 text-red-700" />
-                    Bản PDF chính gốc Quốc hội
-                  </div>
-                  <span className="text-[11px] font-bold text-red-800 bg-red-100 px-2 py-0.5 rounded-full">
-                    {totalPdfPages} trang
-                  </span>
-                </div>
-                <div className="mt-1.5 text-[11px] text-slate-600">
-                  Nguồn chính thức:{' '}
-                  <a
-                    href={pdfInfo.official_pdf_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue-600 hover:underline font-medium break-all"
-                  >
-                    datafiles.chinhphu.vn
-                  </a>
-                </div>
-
-                {pdfInfo.is_scanned && (
-                  <div className="mt-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 flex items-start gap-1.5">
-                    <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
-                    <span>
-                      Đã định vị chính xác Điều luật trên <strong>bản scan dấu đỏ</strong> bằng OCR và vẽ khung highlight trực tiếp lên trang PDF gốc.
-                    </span>
-                  </div>
-                )}
-
-                {/* Quick Page Jump Pills */}
-                {pdfHighlightedPages.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {pdfHighlightedPages.map(([pno]) => (
-                      <button
-                        key={pno}
-                        onClick={() => setPdfPage(pno)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition ${
-                          pdfPage === pno
-                            ? 'bg-red-600 text-white border-red-700'
-                            : 'bg-white text-red-800 border-red-200 hover:bg-red-50'
-                        }`}
-                      >
-                        Trang {pno}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Highlight Items List */}
-              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-                {(pdfInfo.highlights || []).map((h) => (
-                  <button
-                    key={h.id}
-                    onClick={() => setPdfPage(h.page_number)}
-                    className={`w-full text-left p-3.5 hover:bg-amber-50/70 transition ${
-                      pdfPage === h.page_number
-                        ? 'bg-amber-50 border-l-4 border-red-600'
-                        : 'border-l-4 border-transparent'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold">
-                        <FileText className="w-3 h-3" /> Trang {h.page_number} / {totalPdfPages}
-                      </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200 text-amber-950">
-                        Điều {h.article_so}
-                      </span>
-                    </div>
-                    <div className="font-semibold text-xs text-slate-900">{h.heading}</div>
-                    <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">{h.excerpt}</p>
-                  </button>
-                ))}
-
-                {/* All Pages Quick Grid */}
-                <div className="p-3.5">
-                  <div className="text-[11px] font-bold uppercase text-slate-500 mb-2">
-                    Chuyển nhanh trang PDF gốc:
-                  </div>
-                  <div className="grid grid-cols-6 gap-1.5">
-                    {Array.from({ length: totalPdfPages }, (_, i) => i + 1).map((pno) => {
-                      const isHit = pdfHighlightedPages.some(([p]) => p === pno)
-                      return (
-                        <button
-                          key={pno}
-                          onClick={() => setPdfPage(pno)}
-                          className={`py-1 rounded text-xs font-semibold border transition ${
-                            pdfPage === pno
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : isHit
-                              ? 'bg-amber-200 text-amber-950 border-amber-400'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {pno}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-            </aside>
-
-            {/* Right Main Canvas: Real Official PDF Page Rendered */}
-            <div className="flex-1 flex flex-col bg-slate-800 overflow-hidden">
-              <div className="bg-slate-900/90 border-b border-slate-700 px-4 py-2 flex items-center justify-between text-xs text-slate-200 shrink-0">
-                <span>
-                  Đang xem <strong>bản gốc PDF Quốc hội</strong> — Trang{' '}
-                  <strong className="text-amber-300">{pdfPage}</strong> / {totalPdfPages}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    disabled={pdfPage <= 1}
-                    onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
-                  >
-                    <ChevronLeft className="w-4 h-4" /> Trang trước
-                  </button>
-                  <button
-                    disabled={pdfPage >= totalPdfPages}
-                    onClick={() => setPdfPage((p) => Math.min(totalPdfPages, p + 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
-                  >
-                    Trang sau <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-auto p-4 sm:p-6 flex justify-center items-start">
-                <img
-                  key={`${documentId}_${pdfPage}_${queryParamsStr}`}
-                  src={`/api/chat/document/${documentId}/official-pdf-page/${pdfPage}?${queryParamsStr}`}
-                  alt={`Trang ${pdfPage} bản PDF chính gốc`}
-                  className="max-w-full w-[780px] bg-white shadow-2xl rounded-sm border border-slate-600"
+        {/* Body: Sidebar trích dẫn gọn bên trái + PDF cuộn dọc liên tục bên phải */}
+        <div className="flex-1 flex min-h-0 overflow-hidden bg-slate-100">
+          {/* Left Sidebar — Chỉ hiển thị các đoạn Điều luật được trích dẫn cho câu hỏi */}
+          <aside className="hidden md:flex w-80 shrink-0 bg-white border-r border-slate-200 flex-col">
+            {/* Thanh tìm nhanh kiểu Ctrl+F bằng code */}
+            <form onSubmit={handleCtrlFSearch} className="p-3 border-b border-slate-200 bg-slate-50/70">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 focus-within:border-blue-600 focus-within:ring-1 focus-within:ring-blue-500">
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  ref={findInputRef}
+                  type="text"
+                  value={findQuery}
+                  onChange={(e) => {
+                    setFindQuery(e.target.value)
+                    if (!e.target.value.trim()) setFindResults(null)
+                  }}
+                  placeholder="Tìm nhanh (Ctrl+F): Điều 22, phạt tiền..."
+                  className="flex-1 text-xs bg-transparent text-slate-800 placeholder:text-slate-400 focus:outline-none"
                 />
+                {findLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />}
+                {findQuery && !findLoading && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFindQuery('')
+                      setFindResults(null)
+                    }}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
-            </div>
-          </div>
-        ) : (
-          /* ===================== TAB 2: OFFICIAL VBPL.VN FULL TEXT WITH EXACT HIGHLIGHTS ===================== */
-          data && (
-            <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-              <aside className="w-full md:w-80 lg:w-96 bg-white border-b md:border-b-0 md:border-r border-slate-200 flex flex-col shrink-0 max-h-60 md:max-h-none">
-                <div className="p-3.5 border-b border-slate-200 bg-amber-50/70">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 uppercase tracking-wide">
-                      <Highlighter className="w-4 h-4 text-amber-600" />
-                      Vị trí được Highlight ({data.highlights.length})
-                    </div>
-                    <span className="text-[11px] font-semibold text-amber-800 bg-amber-200/70 px-2 py-0.5 rounded-full">
-                      {highlightedPages.length} / {data.total_pages} trang
-                    </span>
+              {findResults !== null && (
+                <div className="mt-2 max-h-44 overflow-y-auto space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    Tìm thấy {findResults.length} vị trí:
                   </div>
-
-                  {highlightedPages.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {highlightedPages.map(([pno, count]) => (
-                        <button
-                          key={pno}
-                          onClick={() => jumpToPage(pno)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-semibold transition border ${
-                            currentPage === pno
-                              ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
-                              : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
-                          }`}
-                        >
-                          Trang {pno} ({count})
-                        </button>
-                      ))}
-                    </div>
+                  {findResults.length === 0 ? (
+                    <div className="text-[11px] text-slate-400">Không tìm thấy từ khóa này trong văn bản.</div>
+                  ) : (
+                    findResults.map((m, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => scrollToPage(m.page_number)}
+                        className="w-full text-left p-2 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 transition"
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-bold text-blue-700">
+                          <span>Trang {m.page_number}</span>
+                          {m.article_so ? <span>Điều {m.article_so}</span> : <span>{m.count} khớp</span>}
+                        </div>
+                        <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{m.snippet}</p>
+                      </button>
+                    ))
                   )}
                 </div>
+              )}
+            </form>
 
-                <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-                  {data.highlights.map((h, idx) => {
-                    const isActive = activeHighlightId === h.id
-                    return (
-                      <button
-                        key={h.id}
-                        onClick={() => jumpToHighlight(h)}
-                        className={`w-full text-left p-3.5 transition hover:bg-amber-50/70 ${
-                          isActive
-                            ? 'bg-amber-50 border-l-4 border-amber-500'
-                            : 'border-l-4 border-transparent'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[11px] font-bold">
-                            <FileText className="w-3 h-3" /> Trang {h.page_number}
-                          </span>
-                          {h.is_primary ? (
-                            <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-bold">
-                              Trích dẫn chính #{idx + 1}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
-                              Nội dung liên quan
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-semibold text-xs text-slate-900 line-clamp-1">
-                          {h.heading || `Điều ${h.article_so}`}
-                        </div>
-                        <p className="text-[11px] text-slate-600 mt-1 line-clamp-2 leading-relaxed">
-                          <HighlightedText text={h.excerpt} terms={data.match_terms} />
-                        </p>
-                      </button>
-                    )
-                  })}
-                </div>
-              </aside>
-
-              <div className="flex-1 overflow-y-auto p-4 sm:p-8 space-y-8 bg-slate-200/80">
-                {data.pages.map((page) => (
-                  <div
-                    key={page.page_number}
-                    ref={(el) => {
-                      pageRefs.current[page.page_number] = el
-                    }}
-                    className="max-w-[790px] mx-auto bg-white shadow-lg border border-slate-300 rounded-sm px-6 sm:px-12 py-8 sm:py-11 relative"
-                    style={{ fontFamily: "'Times New Roman', Georgia, serif" }}
-                  >
-                    <div className="absolute top-3 right-4 text-[11px] font-sans font-semibold text-slate-400">
-                      Trang {page.page_number} / {data.total_pages}
-                    </div>
-
-                    {page.page_number === 1 && (
-                      <div className="mb-8 pb-5 border-b border-slate-200">
-                        <div className="grid grid-cols-2 gap-4 text-center text-xs sm:text-sm">
-                          <div>
-                            <div className="font-bold uppercase tracking-wide text-slate-900">
-                              {data.document.co_quan_ban_hanh || 'QUỐC HỘI'}
-                            </div>
-                            <div className="w-24 h-[1px] bg-slate-800 mx-auto my-1.5" />
-                            <div className="text-slate-700">Số: {data.document.so_hieu || '—'}</div>
-                          </div>
-                          <div>
-                            <div className="font-bold uppercase text-slate-900">
-                              CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
-                            </div>
-                            <div className="font-bold text-slate-800 mt-0.5">Độc lập - Tự do - Hạnh phúc</div>
-                            <div className="w-36 h-[1px] bg-slate-800 mx-auto my-1.5" />
-                            {data.document.ngay_ban_hanh && (
-                              <div className="italic text-slate-600 text-xs">
-                                Ban hành ngày {data.document.ngay_ban_hanh}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        <div className="mt-6 text-center">
-                          <h2 className="text-lg sm:text-xl font-bold uppercase text-slate-950">
-                            {data.document.ten}
-                          </h2>
-                          <div className="mt-1.5 text-xs font-sans text-slate-500">
-                            Toàn văn chính thức từ CSDL Quốc gia vbpl.vn • {data.document.total_articles} Điều
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-3.5 text-[15px] leading-7 text-slate-900">
-                      {page.blocks.map((blk) => {
-                        const isSelected =
-                          activeHighlightId &&
-                          data.highlights.some(
-                            (h) => h.id === activeHighlightId && h.block_id === blk.block_id,
-                          )
-
-                        if (blk.level === 'phan' || blk.level === 'chuong' || blk.level === 'muc') {
-                          return (
-                            <div
-                              key={blk.block_id}
-                              className="text-center font-bold uppercase text-slate-950 pt-3 pb-1 text-base"
-                            >
-                              {blk.heading}
-                            </div>
-                          )
-                        }
-
-                        return (
-                          <div
-                            key={blk.block_id}
-                            ref={(el) => {
-                              blockRefs.current[blk.block_id] = el
-                            }}
-                            className={`rounded-lg px-3.5 py-2.5 transition-all duration-300 ${
-                              blk.is_primary
-                                ? 'bg-amber-100/95 border-l-4 border-amber-500 shadow-sm'
-                                : blk.is_highlighted
-                                ? 'bg-yellow-50 border-l-4 border-yellow-400'
-                                : ''
-                            } ${isSelected ? 'ring-2 ring-amber-500 ring-offset-2' : ''}`}
-                          >
-                            {blk.heading && (
-                              <div className="font-bold text-slate-950 flex items-center justify-between gap-2">
-                                <span>
-                                  <HighlightedText
-                                    text={blk.heading}
-                                    terms={blk.is_highlighted ? data.match_terms : []}
-                                  />
-                                </span>
-                                {blk.is_primary && (
-                                  <span className="font-sans text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-500 text-white shrink-0">
-                                    Trích dẫn
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            {blk.text && (
-                              <div className="whitespace-pre-wrap mt-1 text-justify">
-                                <HighlightedText
-                                  text={blk.text}
-                                  terms={blk.is_highlighted ? data.match_terms : []}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-900">
+                <Highlighter className="w-4 h-4 text-amber-500" />
+                Đoạn trích dẫn ({highlights.length})
               </div>
+              {highlights.length > 0 && (
+                <span className="text-[11px] font-semibold text-blue-700">Bấm để nhảy tới trang</span>
+              )}
             </div>
-          )
-        )}
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+              {loading ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-500">
+                  <Loader2 className="w-5 h-5 animate-spin text-blue-700" />
+                  <span className="text-xs">Đang định vị đoạn trích dẫn...</span>
+                </div>
+              ) : highlights.length === 0 ? (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+                  Văn bản này được mở ở chế độ xem toàn bộ file PDF chính gốc. Bạn có thể cuộn dọc trực tiếp ở khung bên phải để đọc từng trang.
+                </div>
+              ) : (
+                highlights.map((h) => {
+                  const isActive = h.id === activeHighlightId
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => scrollToPage(h.page_number, h.id)}
+                      className={`w-full text-left p-3.5 rounded-xl border transition ${
+                        isActive
+                          ? 'bg-amber-50 border-amber-400 border-l-4 border-l-red-700 shadow-sm'
+                          : 'bg-white border-slate-200 hover:border-blue-400 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
+                          <FileText className="w-3 h-3" />
+                          Trang {h.page_number}
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-200 text-slate-900">
+                          Điều {h.article_so}
+                        </span>
+                      </div>
+                      <div className="font-bold text-[13.5px] text-slate-900 leading-snug">
+                        {h.heading}
+                      </div>
+                      {h.excerpt && (
+                        <p className="text-xs text-slate-600 mt-1.5 line-clamp-3 leading-relaxed">
+                          {h.excerpt}
+                        </p>
+                      )}
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* Right Pane — Continuous Vertical PDF Scroll Viewer */}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+            {loading ? (
+              <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-600">
+                <Loader2 className="w-8 h-8 animate-spin text-blue-700" />
+                <p className="text-sm font-medium">Đang tải file PDF chính gốc & đánh dấu đoạn trích dẫn...</p>
+              </div>
+            ) : !pdfInfo?.found || totalPages === 0 ? (
+              <div className="max-w-lg mx-auto my-auto bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm">
+                <FileText className="w-10 h-10 text-red-700 mx-auto mb-3" />
+                <h4 className="text-base font-bold text-slate-900">
+                  Chưa có file PDF chính gốc lưu cục bộ cho văn bản này
+                </h4>
+                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+                  Bạn có thể tải bản PDF xuất chuẩn từ hệ thống hoặc mở trực tiếp trên cổng thông tin nguồn gốc.
+                </p>
+                <div className="mt-5 flex items-center justify-center gap-3">
+                  <a
+                    href={pdfDownloadHref}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition"
+                  >
+                    <Download className="w-4 h-4" />
+                    Tải bản PDF
+                  </a>
+                  {sourceUrl && (
+                    <a
+                      href={sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition"
+                    >
+                      Mở nguồn gốc
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              pageNumbers.map((pno) => (
+                <LazyPdfPage
+                  key={pno}
+                  pageNumber={pno}
+                  totalPages={totalPages}
+                  documentId={documentId}
+                  queryParamsStr={pageImgParamsStr}
+                  isHighlightedPage={highlightedPageSet.has(pno)}
+                  forceLoad={Math.abs(pno - visiblePage) <= 1 || highlightedPageSet.has(pno)}
+                  readyToObserve={initialJumpDone}
+                  onBecomeVisible={setVisiblePage}
+                  registerRef={(num, el) => {
+                    pageRefs.current[num] = el
+                  }}
+                />
+              ))
+            )}
+          </div>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -249,3 +249,11 @@ doan_demo/
 Thumbs.db
 .vscode/
 .idea/
+
+# Vector indexes & ML model weights (never commit)
+*.faiss
+*.index
+*.npy
+*.bin
+*.safetensors
+/models/
