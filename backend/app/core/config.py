@@ -1,6 +1,7 @@
 """Cấu hình ứng dụng đọc từ biến môi trường và file .env."""
 
 from pathlib import Path
+from typing import List
 from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,6 +24,7 @@ class Settings(BaseSettings):
     port: int = 8000
 
     admin_token: str = "admin123"
+    allowed_origins: str = ""  # Danh sách origin được phép CORS (ngăn cách dấu phẩy) khi deploy production
 
     # Database (PostgreSQL mặc định, có thể tùy chỉnh qua .env)
     db_engine: str = "postgresql"  # postgresql | sqlite
@@ -130,6 +132,40 @@ class Settings(BaseSettings):
             f"postgresql://{self.postgres_user}:***"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def cors_origins(self) -> List[str]:
+        """Danh sách origin hợp lệ cho CORS (production bắt buộc domain cụ thể, dev cho phép localhost)."""
+        raw = [o.strip().rstrip("/") for o in (self.allowed_origins or "").split(",") if o.strip()]
+        if raw:
+            return raw
+        if (self.app_env or "").strip().lower() == "production":
+            fe = (self.frontend_url or "").strip().rstrip("/")
+            return [fe] if fe else []
+        return [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
+
+    def validate_production_security(self) -> None:
+        """Từ chối khởi động ở môi trường production nếu còn dùng secret/token mặc định yếu."""
+        if (self.app_env or "").strip().lower() != "production":
+            return
+        tok = (self.admin_token or "").strip()
+        if not tok or tok == "admin123" or len(tok) < 16:
+            raise RuntimeError(
+                "PRODUCTION SECURITY ERROR: Vui lòng cấu hình ADMIN_TOKEN mạnh (>= 16 ký tự, khác 'admin123') trong .env."
+            )
+        if not (self.jwt_secret_key or "").strip() or len(self.jwt_secret_key.strip()) < 24:
+            raise RuntimeError(
+                "PRODUCTION SECURITY ERROR: Vui lòng cấu hình JWT_SECRET_KEY mạnh (>= 24 ký tự) trong .env."
+            )
+        if (self.postgres_password or "").strip() in ("", "legalvn_secret"):
+            raise RuntimeError(
+                "PRODUCTION SECURITY ERROR: Không được dùng POSTGRES_PASSWORD mặc định 'legalvn_secret' ở môi trường production."
+            )
 
     def ensure_dirs(self) -> None:
         """Tạo sẵn các thư mục dữ liệu nếu chưa tồn tại."""

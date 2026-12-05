@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import threading
 import time
 from typing import Any, Dict, Generator, List, Optional, Tuple
 
 import httpx
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -597,7 +599,7 @@ GROUNDED_SYSTEM_PROMPT = (
     "3. **Xử lý tình huống đời thực chưa rõ dữ kiện (RẤT QUAN TRỌNG):** Khi người dùng hỏi về một tình huống có nhiều khả năng xảy ra (vd: tự vệ gây thương tích, bị đuổi việc, vượt đèn đỏ, ly hôn...), hãy **phân tích rõ theo từng trường hợp có thể xảy ra** (ví dụ: *Trường hợp 1: Nếu là phòng vệ chính đáng...; Trường hợp 2: Nếu vượt quá giới hạn phòng vệ chính đáng...; Trường hợp 3: Nếu do vô ý / sự kiện bất ngờ...*) dựa trên các điều luật có trong ngữ cảnh, để người dùng tự đối chiếu xem mình thuộc trường hợp nào.\n"
     "4. **Lọc nhiễu tuyệt đối (CHỐNG LAN MAN SANG LUẬT KHÁC):** Nếu trong NGỮ CẢNH PHÁP LÝ có lẫn các đoạn luật không liên quan đến CHỦ ĐỀ CỐT LÕI của câu hỏi (ví dụ người dùng hỏi về dự thảo/luật hiến tạng có nhắc thêm cụm từ phụ như 'gây hoang mang', nhưng ngữ cảnh chỉ có Luật Báo chí về 'gây hoang mang'), hãy **BỎ QUA HOÀN TOÀN** các đoạn luật lệch chủ đề đó — TUYỆT ĐỐI KHÔNG lan man diễn giải luật không liên quan.\n"
     "5. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực. Nếu nguồn trích dẫn có tình trạng **'Dự thảo'** (đang lấy ý kiến), hãy giải thích rõ nội dung đề xuất và **luôn ghi chú rõ `[Bản dự thảo đang lấy ý kiến — chưa có hiệu lực chính thức]`**; nếu văn bản đã chính thức ban hành hoặc dự thảo đã được thông qua thành văn bản chính thức thì trình bày tự tin như quy định hiện hành.\n"
-    "6. **Khi dữ liệu chưa có văn bản về chủ đề chính (hoặc người dùng hỏi về dự thảo/dự kiến chưa ban hành):** Hãy nói thẳng ngắn gọn trong mục Tóm tắt nhanh: 'Hiện hệ thống chưa có dữ liệu văn bản/dự thảo về [chủ đề chính] để trả lời chính xác câu hỏi này' (lưu ý hệ thống chỉ lưu văn bản pháp luật đã ban hành chính thức), **BỎ QUA** mục Chi tiết theo quy định (không cố kéo luật lạc đề vào giải thích), chỉ giữ ngắn gọn mục Có thể bạn cũng quan tâm.\n"
+    "6. **Khi dữ liệu chưa có văn bản về chủ đề chính (hoặc người dùng hỏi về dự thảo / đề xuất lấy ý kiến đã thông qua hay bị bác bỏ chưa):** Hãy trả lời rõ ràng, trực diện trong mục `### Tóm tắt nhanh`: nêu rõ đề xuất/dự thảo này **không có trong danh mục văn bản có hiệu lực** (có thể **đã bị bác bỏ / không được thông qua** khi biểu quyết, hoặc **đang trong trạng thái dự thảo lấy ý kiến / chưa ban hành chính thức**), nhấn mạnh rằng **những dự thảo đã bị bác bỏ hoặc chưa được thông qua sẽ không có căn cứ pháp lý hiệu lực để áp dụng hay trích dẫn**. **BỎ QUA HOÀN TOÀN** mục `### Chi tiết theo quy định`, `### Lưu ý thực tế`, `### Bước tiếp theo nên làm` và **KHÔNG** viết `### Có thể bạn cũng quan tâm` nếu các văn bản trong ngữ cảnh bị lệch chủ đề (tuyệt đối không kéo luật khác như Hình sự, Thanh niên... vào gợi ý).\n"
     "7. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
     "### Tóm tắt nhanh\n"
     "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: xác định ngay hành vi đúng hay trái luật, quyền lợi cốt lõi hoặc mức xử lý chính; **in đậm** các con số/mốc quan trọng nhất như 45 ngày, 30 ngày, 2 tháng lương...)\n\n"
@@ -613,6 +615,28 @@ GROUNDED_SYSTEM_PROMPT = (
     "(LUÔN gợi ý đúng 3 câu hỏi ngắn gọn, thực tế dạng gạch đầu dòng `- ...` xoay quanh cùng lĩnh vực/vấn đề người dùng vừa hỏi để họ có thể bấm hỏi tiếp ngay.)\n\n"
     f"Cuối cùng kết thúc bằng dòng lưu ý: *{DISCLAIMER}*"
 )
+
+
+RE_NO_BASIS_ANSWER = re.compile(
+    r"(?:chưa có dữ liệu văn bản|chưa có dữ liệu|không tìm thấy căn cứ|không có căn cứ pháp lý|"
+    r"không có trong danh mục văn bản|đã bị bác bỏ|chưa được thông qua|không được thông qua|"
+    r"chưa ban hành chính thức)",
+    re.IGNORECASE,
+)
+
+
+def should_suppress_citations(answer_text: str) -> bool:
+    """Trả về True khi câu trả lời xác nhận không có căn cứ pháp lý hiệu lực / dự thảo bị bác bỏ và không trích dẫn Điều nào."""
+    txt = (answer_text or "").strip()
+    if not txt:
+        return False
+    if not RE_NO_BASIS_ANSWER.search(txt):
+        return False
+    # Nếu trong phần nội dung chính không hề trích dẫn Điều luật cụ thể nào -> ẩn toàn bộ trích dẫn lạc đề
+    main_body = txt.split("### Có thể bạn cũng quan tâm")[0]
+    if re.search(r"\bĐiều\s+\d+\b", main_body, re.IGNORECASE):
+        return False
+    return True
 
 
 def _build_llm_context(
@@ -731,6 +755,242 @@ def _stream_gemini_answer(
         yield f"\n\n---\n*{DISCLAIMER}*"
 
 
+_ANSWER_CACHE: Dict[str, Tuple[float, Dict[str, Any], str, Optional[Dict[str, Any]]]] = {}
+_ANSWER_CACHE_LOADED = False
+_ANSWER_CACHE_TTL_SEC = 86400.0  # 24 giờ
+_ANSWER_CACHE_MAX = 300
+
+_CALC_TOOL_STATUTES: Dict[str, List[Tuple[str, List[str]]]] = {
+    "personal_income_tax": [("109/2025/QH15", ["8", "9", "10"]), ("111/2013/TT-BTC", ["7", "9"])],
+    "severance_pay": [("45/2019/QH14", ["46"]), ("145/2020/NĐ-CP", ["8"])],
+    "job_loss_allowance": [("45/2019/QH14", ["47"]), ("145/2020/NĐ-CP", ["8"])],
+    "loan_interest": [("91/2015/QH13", ["468"]), ("100/2015/QH13", ["201"])],
+    "civil_court_fee": [("92/2015/QH13", ["147"])],
+    "bhxh_once": [("41/2024/QH15", ["70", "23"])],
+    "inheritance": [("91/2015/QH13", ["651"]), ("52/2014/QH13", ["66"])],
+}
+
+
+def invalidate_answer_cache() -> None:
+    """Xóa cache câu trả lời RAG khi kho văn bản vừa được cập nhật hoặc reindex."""
+    with _CACHE_LOCK:
+        _ANSWER_CACHE.clear()
+        try:
+            p = _answer_cache_file()
+            if p.exists():
+                p.unlink()
+        except Exception:
+            pass
+
+
+def _answer_cache_file() -> Path:
+    return settings.index_dir / "rag_answer_cache.json"
+
+
+def _ensure_answer_cache_loaded() -> None:
+    global _ANSWER_CACHE_LOADED
+    if _ANSWER_CACHE_LOADED:
+        return
+    _ANSWER_CACHE_LOADED = True
+    try:
+        p = _answer_cache_file()
+        if not p.exists():
+            return
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return
+        now = time.monotonic()
+        wall_now = time.time()
+        for k, v in raw.items():
+            if not isinstance(v, dict):
+                continue
+            saved_wall = float(v.get("saved_at", 0.0))
+            age = max(0.0, wall_now - saved_wall)
+            if age > _ANSWER_CACHE_TTL_SEC:
+                continue
+            _ANSWER_CACHE[k] = (
+                now - age,
+                dict(v.get("meta") or {}),
+                str(v.get("text") or ""),
+                v.get("verification"),
+            )
+    except Exception as exc:
+        logger.debug("Bỏ qua đọc cache câu trả lời từ đĩa: %s", exc)
+
+
+def _persist_answer_cache_locked() -> None:
+    try:
+        p = _answer_cache_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        now = time.monotonic()
+        wall_now = time.time()
+        serializable: Dict[str, Any] = {}
+        for k, (ts, meta_p, txt, verif) in _ANSWER_CACHE.items():
+            age = max(0.0, now - ts)
+            if age <= _ANSWER_CACHE_TTL_SEC:
+                serializable[k] = {
+                    "saved_at": wall_now - age,
+                    "meta": meta_p,
+                    "text": txt,
+                    "verification": verif,
+                }
+        p.write_text(json.dumps(serializable, ensure_ascii=False), encoding="utf-8")
+    except Exception as exc:
+        logger.debug("Không ghi được cache câu trả lời: %s", exc)
+
+
+def _answer_cache_key(
+    question: str,
+    document_id: Optional[int],
+    linh_vuc: Optional[str],
+    as_of_date: Optional[str],
+    top_k: int,
+) -> str:
+    norm_q = re.sub(r"\s+", " ", (question or "").strip().lower()).strip(" ?!.,;:\"'")
+    return f"{norm_q}|{document_id or 0}|{(linh_vuc or '').strip().lower()}|{(as_of_date or '').strip()}|{int(top_k)}"
+
+
+def _can_use_answer_cache(question: str, history: Optional[List[Dict[str, str]]]) -> bool:
+    q = (question or "").strip().lower()
+    if not q:
+        return False
+    if not history:
+        return True
+    followup_prefixes = (
+        "còn ", "thế ", "vậy ", "nếu vậy", "nếu thế", "trường hợp đó",
+        "với trường hợp trên", "chi tiết hơn", "nói rõ hơn", "giải thích thêm",
+    )
+    if q.startswith(followup_prefixes):
+        return False
+    if any(ref in q for ref in ("câu trên", "đoạn trên", "trường hợp trên", "nội dung trên")):
+        return False
+    return len(q) >= 6
+
+
+def _get_cached_answer(key: str) -> Optional[Tuple[Dict[str, Any], str, Optional[Dict[str, Any]]]]:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        _ensure_answer_cache_loaded()
+        entry = _ANSWER_CACHE.get(key)
+        if not entry:
+            return None
+        ts, meta_p, ans_txt, verif = entry
+        if (now - ts) > _ANSWER_CACHE_TTL_SEC:
+            _ANSWER_CACHE.pop(key, None)
+            return None
+        return dict(meta_p), ans_txt, verif
+
+
+def _store_cached_answer(
+    key: str,
+    meta_p: Dict[str, Any],
+    ans_txt: str,
+    verif: Optional[Dict[str, Any]],
+) -> None:
+    if not ans_txt or ans_txt.startswith("Lỗi:"):
+        return
+    clean_meta = dict(meta_p)
+    clean_verif = verif
+    if should_suppress_citations(ans_txt):
+        clean_meta["citations"] = []
+        clean_meta["related_documents"] = []
+        clean_meta["key_badges"] = []
+        clean_meta["match_terms"] = []
+        clean_verif = None
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        _ensure_answer_cache_loaded()
+        if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
+            oldest_k = min(_ANSWER_CACHE.items(), key=lambda kv: kv[1][0])[0]
+            _ANSWER_CACHE.pop(oldest_k, None)
+        _ANSWER_CACHE[key] = (now, clean_meta, ans_txt, clean_verif)
+        _persist_answer_cache_locked()
+
+
+def _retrieve_calculator_citations_fast(
+    db: Session,
+    calculations: Dict[str, Any],
+    keywords: List[str],
+) -> List[Dict[str, Any]]:
+    """Tra cứu trực tiếp Điều luật căn cứ trong DB (< 15ms) thay vì chạy FAISS + CrossEncoder 40s."""
+    specs = _CALC_TOOL_STATUTES.get(str(calculations.get("tool") or ""), [])
+    if not specs:
+        return []
+    hits: List[Dict[str, Any]] = []
+    for sh_pattern, dieu_list in specs:
+        docs = (
+            db.query(Document)
+            .filter(Document.so_hieu.ilike(f"%{sh_pattern}%"))
+            .order_by(Document.id.desc())
+            .all()
+        )
+        if not docs:
+            continue
+        # Ưu tiên bản có nhiều chunks nhất (bản đầy đủ thay vì mẫu rút gọn)
+        doc_ids = [d.id for d in docs]
+        chunk_counts = dict(
+            db.query(Chunk.document_id, func.count(Chunk.id))
+            .filter(Chunk.document_id.in_(doc_ids))
+            .group_by(Chunk.document_id)
+            .all()
+        )
+        doc = max(docs, key=lambda d: (chunk_counts.get(d.id, 0), 0 if d.nguon == "demo_seed" else 1, d.id))
+        for art in dieu_list:
+            chunk = (
+                db.query(Chunk)
+                .filter(
+                    Chunk.document_id == doc.id,
+                    or_(Chunk.citation.ilike(f"Điều {art} %"), Chunk.citation.ilike(f"Điều {art},%")),
+                )
+                .order_by(Chunk.id.asc())
+                .first()
+            )
+            if not chunk:
+                continue
+            meta = chunk.meta or {}
+            hits.append(
+                {
+                    "chunk_id": chunk.id,
+                    "document_id": doc.id,
+                    "document_name": doc.ten,
+                    "so_hieu": doc.so_hieu,
+                    "dieu": str(meta.get("dieu") or art),
+                    "citation": chunk.citation,
+                    "structure_path": meta.get("structure_path") or chunk.citation,
+                    "tinh_trang_hieu_luc": doc.tinh_trang_hieu_luc or "Còn hiệu lực",
+                    "effective_warning": None,
+                    "parent_article_content": None,
+                    "url": doc.url or "",
+                    "content": chunk.content,
+                    "score": 1.0,
+                }
+            )
+    return _format_hits_to_citations(hits, keywords)[:5]
+
+
+def _build_instant_calculator_answer(
+    calculations: Dict[str, Any],
+    citations: List[Dict[str, Any]],
+    warnings: List[str],
+) -> str:
+    """Sinh câu trả lời chuẩn cấu trúc từ bộ tính toán Python (< 1ms, không cần chờ LLM 10s)."""
+    lines: List[str] = []
+    if warnings:
+        lines.append("\n".join(f"> ⚠️ {w}" for w in warnings))
+    lines.append(f"### Tóm tắt nhanh\n{calculations.get('summary') or ''} (**{calculations.get('primary_display') or ''}**).")
+    detail_rows = [f"- **{s['label']}:** {s['value']}" for s in (calculations.get("breakdown") or [])]
+    if calculations.get("legal_basis"):
+        detail_rows.append(f"- **Căn cứ pháp lý áp dụng:** *{calculations['legal_basis']}*")
+    lines.append("### Chi tiết theo quy định\n" + "\n".join(detail_rows))
+    lines.append(
+        "### Lưu ý thực tế\n"
+        "- Mức tính trên dựa theo công thức chuẩn của pháp luật hiện hành; bạn có thể mở mục **Tính toán** trên thanh menu để tùy chỉnh thêm tham số chi tiết.\n"
+        "- Khi quyết toán thực tế, hãy đối chiếu thêm các khoản phụ cấp miễn thuế hoặc chứng từ giảm trừ hợp lệ (nếu có)."
+    )
+    lines.append(f"---\n*{DISCLAIMER}*")
+    return "\n\n".join(lines)
+
+
 def stream_rag_answer(
     db: Session,
     question: str,
@@ -742,7 +1002,7 @@ def stream_rag_answer(
 ) -> Generator[str, None, None]:
     """
     Generator phát sự kiện SSE (Server-Sent Events):
-    - event: meta -> danh sách trích dẫn + related_documents + key_badges + match_terms + warnings + timings_ms
+    - event: meta -> danh sách trích dẫn + related_documents + match_terms + warnings + timings_ms
     - event: token -> từng đoạn văn bản câu trả lời
     - event: done -> kết thúc
     """
@@ -753,27 +1013,67 @@ def stream_rag_answer(
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
         return
 
+    use_cache = _can_use_answer_cache(question, history)
+    cache_key = _answer_cache_key(question, document_id, linh_vuc, as_of_date, top_k)
+    if use_cache and settings.app_env != "test":
+        hit = _get_cached_answer(cache_key)
+        if hit is not None:
+            cached_meta, cached_text, cached_verif = hit
+            cached_meta["cached"] = True
+            logger.info("RAG Cache HIT cho câu hỏi: '%s' (< 5ms)", question[:60])
+            yield f"data: {json.dumps(cached_meta, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'token', 'text': cached_text}, ensure_ascii=False)}\n\n"
+            if cached_verif is not None:
+                yield f"data: {json.dumps({'type': 'verification', 'verification': cached_verif}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+            return
+
     keywords = extract_query_keywords(question)
-    citations, r_meta = retrieve_citations_with_meta(
-        db,
-        question=question,
-        history=history,
-        document_id=document_id,
-        linh_vuc=linh_vuc,
-        top_k=top_k,
-        as_of_date=as_of_date,
-    )
-    key_badges = _extract_key_badges(citations, keywords)
-    warnings = r_meta.get("warnings") or []
-    related_documents = r_meta.get("related_documents") or []
-    timings = dict(r_meta.get("timings_ms") or {})
 
-    # Plan 2: Tool-use tính toán pháp lý thuần Python + phát hiện thiếu dữ kiện (< 2ms, 0 LLM latency)
+    # Fast-path TRƯỚC retrieval nặng: nếu là câu hỏi tính toán và không lọc ngày quá khứ / văn bản riêng -> tra cứu SQL < 15ms!
     calculations = detect_and_calculate(question)
-    clarifying_questions = detect_clarifying_questions(question, citations)
+    if calculations and not document_id and not as_of_date:
+        t_calc = time.perf_counter()
+        citations = _retrieve_calculator_citations_fast(db, calculations, keywords)
+        if not citations:
+            citations, r_meta = retrieve_citations_with_meta(
+                db,
+                question=question,
+                history=history,
+                document_id=document_id,
+                linh_vuc=linh_vuc,
+                top_k=top_k,
+                as_of_date=as_of_date,
+            )
+            warnings = r_meta.get("warnings") or []
+            related_documents = r_meta.get("related_documents") or []
+            timings = dict(r_meta.get("timings_ms") or {})
+            retrieval_mode = r_meta.get("retrieval_mode", "legacy")
+        else:
+            warnings = []
+            related_documents = []
+            timings = {"calculator_fast_ms": round((time.perf_counter() - t_calc) * 1000.0, 2)}
+            retrieval_mode = "calculator_sql_fast"
+        clarifying_questions: List[Dict[str, Any]] = []
+    else:
+        citations, r_meta = retrieve_citations_with_meta(
+            db,
+            question=question,
+            history=history,
+            document_id=document_id,
+            linh_vuc=linh_vuc,
+            top_k=top_k,
+            as_of_date=as_of_date,
+        )
+        warnings = r_meta.get("warnings") or []
+        related_documents = r_meta.get("related_documents") or []
+        timings = dict(r_meta.get("timings_ms") or {})
+        retrieval_mode = r_meta.get("retrieval_mode", "legacy")
+        clarifying_questions = detect_clarifying_questions(question, citations)
 
+    key_badges: List[str] = []
     has_gemini = bool(os.getenv("GEMINI_API_KEY", "").strip() or (settings.gemini_api_key or "").strip())
-    active_mode = "gemini" if has_gemini else ("claude" if settings.anthropic_api_key else "extractive")
+    active_mode = "calculator_fast" if calculations else ("gemini" if has_gemini else ("claude" if settings.anthropic_api_key else "extractive"))
 
     meta_payload = {
         "type": "meta",
@@ -783,7 +1083,7 @@ def stream_rag_answer(
         "clarifying_questions": clarifying_questions,
         "has_data": True,
         "mode": active_mode,
-        "retrieval_mode": r_meta.get("retrieval_mode", "legacy"),
+        "retrieval_mode": retrieval_mode,
         "warnings": warnings,
         "timings_ms": timings,
         "key_badges": key_badges,
@@ -792,8 +1092,21 @@ def stream_rag_answer(
     }
     yield f"data: {json.dumps(meta_payload, ensure_ascii=False)}\n\n"
 
+    # Fast-path cho câu hỏi tính toán (Thuế TNCN, BHXH, Bồi thường, Thừa kế...): phản hồi ngay < 20ms, không chờ LLM 10s!
+    if calculations:
+        calc_answer = _build_instant_calculator_answer(calculations, citations, warnings)
+        verification = verify_citations(calc_answer, citations, calculations=calculations)
+        if use_cache:
+            _store_cached_answer(cache_key, meta_payload, calc_answer, verification)
+        yield f"data: {json.dumps({'type': 'token', 'text': calc_answer}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+        return
+
     if not citations and not calculations:
         no_basis_text = f"{OUT_OF_SCOPE_MSG}\n\n---\n*{DISCLAIMER}*"
+        if use_cache:
+            _store_cached_answer(cache_key, meta_payload, no_basis_text, None)
         yield f"data: {json.dumps({'type': 'token', 'text': no_basis_text}, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
         return
@@ -813,9 +1126,12 @@ def stream_rag_answer(
                     emitted_parts.append(delta)
                     yield f"data: {json.dumps({'type': 'token', 'text': delta}, ensure_ascii=False)}\n\n"
                 if emitted_parts:
+                    full_emitted = "".join(emitted_parts)
                     gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
                     logger.info("RAG generate (Gemini stream %s) xong trong %.1fms", m_name, gen_ms)
-                    verification = verify_citations("".join(emitted_parts), citations, calculations=calculations)
+                    verification = verify_citations(full_emitted, citations, calculations=calculations)
+                    if use_cache:
+                        _store_cached_answer(cache_key, meta_payload, full_emitted, verification)
                     yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
                     return
@@ -845,7 +1161,10 @@ def stream_rag_answer(
                     emitted_parts_c.append(text_delta)
                     yield f"data: {json.dumps({'type': 'token', 'text': text_delta}, ensure_ascii=False)}\n\n"
             logger.info("RAG generate (Claude) xong trong %.1fms", (time.perf_counter() - t_gen) * 1000.0)
-            verification = verify_citations("".join(emitted_parts_c), citations, calculations=calculations)
+            full_emitted_c = "".join(emitted_parts_c)
+            verification = verify_citations(full_emitted_c, citations, calculations=calculations)
+            if use_cache:
+                _store_cached_answer(cache_key, meta_payload, full_emitted_c, verification)
             yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
             return
@@ -872,5 +1191,7 @@ def stream_rag_answer(
         piece = answer[i : i + chunk_size]
         yield f"data: {json.dumps({'type': 'token', 'text': piece}, ensure_ascii=False)}\n\n"
     verification = verify_citations(answer, citations, calculations=calculations)
+    if use_cache:
+        _store_cached_answer(cache_key, meta_payload, answer, verification)
     yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
     yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"

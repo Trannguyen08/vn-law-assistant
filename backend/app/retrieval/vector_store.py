@@ -55,7 +55,11 @@ class FaissVectorStore:
             from sentence_transformers import SentenceTransformer
 
             logger.info("Đang nạp embedding model %s trên %s...", self.model_name, self._device)
-            self._model = SentenceTransformer(self.model_name, device=self._device)
+            try:
+                # Ưu tiên nạp trực tiếp từ cache cục bộ để không tốn thời gian ping HuggingFace Hub khi khởi động
+                self._model = SentenceTransformer(self.model_name, device=self._device, local_files_only=True)
+            except Exception:
+                self._model = SentenceTransformer(self.model_name, device=self._device)
         return self._model
 
     def encode_passages(self, texts: List[str], *, show_progress: bool = False) -> np.ndarray:

@@ -216,6 +216,10 @@ class JobManager:
 
     def submit_job_id(self, job_id: int) -> None:
         with self._lock:
+            if getattr(self.executor, "_shutdown", False):
+                self.executor = ThreadPoolExecutor(
+                    max_workers=self._max_workers, thread_name_prefix="legalvn-job"
+                )
             self._cancel_flags[job_id] = threading.Event()
             self._pause_flags[job_id] = threading.Event()
         self.executor.submit(self._run_job, job_id)

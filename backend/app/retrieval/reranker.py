@@ -38,7 +38,11 @@ class CrossEncoderReranker:
 
             max_len = int(self.config.reranker.get("max_length", 256))
             logger.info("Đang nạp reranker %s trên %s (max_length=%d)...", self.model_name, self._device, max_len)
-            self._model = CrossEncoder(self.model_name, device=self._device, max_length=max_len)
+            try:
+                # Ưu tiên nạp trực tiếp từ cache cục bộ (tránh 10-15s ping HuggingFace Hub lúc khởi động)
+                self._model = CrossEncoder(self.model_name, device=self._device, max_length=max_len, local_files_only=True)
+            except Exception:
+                self._model = CrossEncoder(self.model_name, device=self._device, max_length=max_len)
 
     def rerank(
         self,

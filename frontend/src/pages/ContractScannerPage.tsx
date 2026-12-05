@@ -2,7 +2,7 @@ import { AlertTriangle, BookOpen, CheckCircle2, Copy, FileUp, Loader2, ShieldAle
 import { useState } from 'react'
 import LegalDocumentViewerModal from '../components/LegalDocumentViewerModal'
 import LegalFormModal from '../components/LegalFormModal'
-import PublicNavBar from '../components/PublicNavBar'
+import PublicLayout from '../components/PublicLayout'
 
 interface ScannedClause {
   id: string
@@ -123,37 +123,27 @@ export default function ContractScannerPage() {
   const issueClauses = (result?.clauses || []).filter((c) => c.status !== 'safe')
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <PublicNavBar onOpenFormModal={() => setShowFormModal(true)} />
-
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-              <ShieldAlert className="w-6 h-6 text-red-600" />
-              Máy quét Rủi ro Hợp đồng kiểu Redline (Contract Risk Scanner)
-            </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Tự động ẩn danh PII (NĐ 13/2023), tô đỏ điều khoản trái luật, chấm điểm an toàn, gắn link PDF điều luật gốc và gợi ý câu sửa đúng luật.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setText(SAMPLE_LABOR_CONTRACT)}
-              className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-medium"
-            >
-              Mẫu HĐ Lao động lỗi
-            </button>
-            <button
-              type="button"
-              onClick={() => setText(SAMPLE_RENTAL_CONTRACT)}
-              className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-medium"
-            >
-              Mẫu HĐ Thuê nhà lỗi
-            </button>
-          </div>
-        </div>
+    <PublicLayout
+      title="Máy quét Rủi ro Hợp đồng kiểu Redline (Contract Risk Scanner)"
+      subtitle="Tự động ẩn danh PII (NĐ 13/2023), tô đỏ điều khoản trái luật, chấm điểm an toàn & gắn link PDF gốc"
+      onOpenFormModal={() => setShowFormModal(true)}
+    >
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => setText(SAMPLE_LABOR_CONTRACT)}
+          className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-medium"
+        >
+          Mẫu HĐ Lao động lỗi
+        </button>
+        <button
+          type="button"
+          onClick={() => setText(SAMPLE_RENTAL_CONTRACT)}
+          className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-medium"
+        >
+          Mẫu HĐ Thuê nhà lỗi
+        </button>
+      </div>
 
         {/* Input Panel */}
         <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
@@ -356,8 +346,6 @@ export default function ContractScannerPage() {
             </div>
           </div>
         )}
-      </main>
-
       <LegalFormModal open={showFormModal} onClose={() => setShowFormModal(false)} />
       {pdfModal && (
         <LegalDocumentViewerModal
@@ -367,6 +355,6 @@ export default function ContractScannerPage() {
           onClose={() => setPdfModal(null)}
         />
       )}
-    </div>
+    </PublicLayout>
   )
 }

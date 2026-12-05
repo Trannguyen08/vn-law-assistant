@@ -1,5 +1,6 @@
-import { Download, FileSignature, Loader2, X } from 'lucide-react'
+import { Download, Eye, FileSignature, Loader2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 interface FormBasisItem {
   citation: string
@@ -41,6 +42,7 @@ export default function LegalFormModal({
   const [recipient, setRecipient] = useState('')
   const [incidentSummary, setIncidentSummary] = useState(initialIncident)
   const [generating, setGenerating] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -72,10 +74,67 @@ export default function LegalFormModal({
     if (found) setRecipient(found.default_recipient)
   }
 
+  const validateForm = (): string | null => {
+    const name = senderName.trim()
+    if (!name || name.length < 2) return 'Vui lòng nhập Họ và tên người làm đơn hợp lệ.'
+    if (/\d/.test(name)) return 'Họ và tên không được chứa chữ số.'
+    const idNum = senderIdNumber.trim()
+    if (idNum && !/^\d{9}$|^\d{12}$/.test(idNum)) {
+      return 'Số CCCD/CMND chỉ được nhập số và phải đúng 9 chữ số (CMND) hoặc 12 chữ số (CCCD).'
+    }
+    const phone = senderPhone.trim()
+    if (phone && !/^0\d{9,10}$/.test(phone)) {
+      return 'Số điện thoại chỉ được nhập số, bắt đầu bằng 0 và gồm 10–11 chữ số.'
+    }
+    return null
+  }
+
+  const buildPayload = () => ({
+    template_id: templateId,
+    sender_name: senderName.trim(),
+    sender_id_number: senderIdNumber.trim(),
+    sender_address: senderAddress.trim(),
+    sender_phone: senderPhone.trim(),
+    recipient: recipient.trim(),
+    location: location.trim(),
+    incident_summary: incidentSummary.trim(),
+    verified_citations: verifiedCitations,
+  })
+
+  const handlePreviewNewTab = async () => {
+    const errMsg = validateForm()
+    if (errMsg) {
+      setError(errMsg)
+      return
+    }
+    setError('')
+    setPreviewing(true)
+    try {
+      const resp = await fetch('/api/tools/forms/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload()),
+      })
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}))
+        throw new Error(errData.detail || 'Không thể tạo bản xem trước.')
+      }
+      const html = await resp.text()
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      window.open(url, '_blank', 'noopener,noreferrer')
+    } catch (err: any) {
+      setError(err.message || 'Lỗi tạo bản xem trước')
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!senderName.trim()) {
-      setError('Vui lòng nhập Họ và tên người làm đơn.')
+    const errMsg = validateForm()
+    if (errMsg) {
+      setError(errMsg)
       return
     }
     setError('')
@@ -84,17 +143,7 @@ export default function LegalFormModal({
       const resp = await fetch('/api/tools/forms/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          template_id: templateId,
-          sender_name: senderName.trim(),
-          sender_id_number: senderIdNumber.trim(),
-          sender_address: senderAddress.trim(),
-          sender_phone: senderPhone.trim(),
-          recipient: recipient.trim(),
-          location: location.trim(),
-          incident_summary: incidentSummary.trim(),
-          verified_citations: verifiedCitations,
-        }),
+        body: JSON.stringify(buildPayload()),
       })
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}))
@@ -116,8 +165,8 @@ export default function LegalFormModal({
     }
   }
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+  return createPortal(
+    <div className="fixed inset-0 !m-0 bg-slate-900/70 backdrop-blur-sm z-[100] flex items-center justify-center p-3">
       <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col">
         <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -171,23 +220,27 @@ export default function LegalFormModal({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Số CCCD / CMND</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Số CCCD / CMND (chỉ nhập số)</label>
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={12}
                 value={senderIdNumber}
-                onChange={(e) => setSenderIdNumber(e.target.value)}
-                placeholder="079095001234"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                onChange={(e) => setSenderIdNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                placeholder="079095001234 (9 hoặc 12 số)"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Số điện thoại</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Số điện thoại (chỉ nhập số)</label>
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={11}
                 value={senderPhone}
-                onChange={(e) => setSenderPhone(e.target.value)}
-                placeholder="0901234567"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                onChange={(e) => setSenderPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                placeholder="0901234567 (10–11 số)"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
               />
             </div>
             <div>
@@ -250,13 +303,22 @@ export default function LegalFormModal({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
               className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50"
             >
               Đóng
+            </button>
+            <button
+              type="button"
+              onClick={handlePreviewNewTab}
+              disabled={previewing}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-800 text-sm font-semibold disabled:opacity-50"
+            >
+              {previewing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Eye className="w-4 h-4" />}
+              Xem trước (Tab mới)
             </button>
             <button
               type="submit"
@@ -269,6 +331,7 @@ export default function LegalFormModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Download,
   ExternalLink,
@@ -444,8 +445,8 @@ export default function LegalDocumentViewerModal({
     Boolean(pdfInfo?.official_pdf_url && /\.pdf(\?|$)/i.test(pdfInfo.official_pdf_url))
   const isViewingOfficialFile = isOfficialPortalSource && pdfInfo?.pdf_variant !== 'unicode'
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4">
+  return createPortal(
+    <div className="fixed inset-0 !m-0 bg-slate-900/75 backdrop-blur-sm z-[100] flex items-center justify-center p-2 sm:p-4">
       <div className="bg-white rounded-2xl w-full max-w-[1320px] h-[94vh] shadow-2xl border border-slate-300 flex flex-col overflow-hidden">
         {/* Top Toolbar — Bảng màu thống nhất: Đen, Đỏ, Xanh, Trắng, Vàng */}
         <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0 border-b border-slate-800">
@@ -694,6 +695,7 @@ export default function LegalDocumentViewerModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

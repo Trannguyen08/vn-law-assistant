@@ -33,7 +33,12 @@ from app.services.official_pdf_service import (
     search_official_pdf_text,
 )
 from app.services.pipeline_service import serialize_document_for_export
-from app.services.rag_service import build_paginated_official_document, extract_query_keywords, stream_rag_answer
+from app.services.rag_service import (
+    build_paginated_official_document,
+    extract_query_keywords,
+    should_suppress_citations,
+    stream_rag_answer,
+)
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 
@@ -436,12 +441,19 @@ def ask_legal_question(
                     if ev_type == "token":
                         acc_text.append(ev.get("text") or "")
                     elif ev_type == "done":
+                        full_answer = "".join(acc_text).strip()
+                        if should_suppress_citations(full_answer):
+                            meta_snapshot["citations"] = []
+                            meta_snapshot["key_badges"] = []
+                            meta_snapshot["match_terms"] = []
+                            meta_snapshot["related_documents"] = []
+                            yield f"data: {json.dumps({'type': 'clear_citations'}, ensure_ascii=False)}\n\n"
                         if active_session is not None:
                             db.add(
                                 ChatMessage(
                                     session_id=active_session.id,
                                     role="assistant",
-                                    content="".join(acc_text).strip(),
+                                    content=full_answer,
                                     citations=meta_snapshot.get("citations") or [],
                                     key_badges=meta_snapshot.get("key_badges") or [],
                                     match_terms=meta_snapshot.get("match_terms") or [],

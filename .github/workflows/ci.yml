@@ -48,6 +48,7 @@ jobs:
         env:
           PYTHONPATH: backend
           APP_ENV: test
+          DB_ENGINE: sqlite
         run: pytest backend/tests -k "not live_crawl" -v
 
   frontend-ci:

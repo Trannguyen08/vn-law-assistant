@@ -365,3 +365,17 @@ class QueryAuditLog(Base):
     pii_redacted = Column(Boolean, default=False, index=True)
     blocked_injection = Column(Boolean, default=False, index=True)
     created_at = Column(TZDateTime, default=utcnow, index=True)
+
+
+class ClientActivityEvent(Base):
+    """Nhật ký hoạt động của các tính năng Client (So sánh luật, Quét hợp đồng, Tính toán, Tạo đơn, Tin mới)."""
+
+    __tablename__ = "client_activity_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_type = Column(String(40), nullable=False, index=True)  # diff | contract_scan | calculator | form_docx | legal_updates
+    summary = Column(String(300), nullable=False, default="")
+    metadata_json = Column(JSONType, nullable=True)
+    latency_ms = Column(Float, default=0.0)
+    status = Column(String(20), default="ok", index=True)  # ok | error
+    created_at = Column(TZDateTime, default=utcnow, index=True)

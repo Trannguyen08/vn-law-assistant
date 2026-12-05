@@ -313,4 +313,61 @@ def detect_and_calculate(question: str) -> Optional[Dict[str, Any]]:
         agreed_rate = float(rate_m.group(1).replace(",", ".")) if rate_m else None
         return calculate_loan_interest(principal_vnd=money, months=months, agreed_annual_rate_pct=agreed_rate)
 
+    # 5. Bảo hiểm xã hội 1 lần (Điều 70 Luật BHXH 2024)
+    if any(k in low for k in ("bảo hiểm xã hội", "bhxh")) and any(k in low for k in ("1 lần", "một lần")) and money is not None:
+        ym = re.search(r"(\d+(?:[.,]\d+)?)\s*năm", low)
+        mm = re.search(r"(\d+)\s*tháng(?!\s*(?:lương|bình quân))", low)
+        years = float(ym.group(1).replace(",", ".")) if ym else 0.0
+        months = int(mm.group(1)) if mm else 0
+        eff_years = _round_labor_years(years, months)
+        if eff_years > 0:
+            total = round(2.0 * money * eff_years)
+            return {
+                "tool": "bhxh_once",
+                "title": "Tính mức hưởng Bảo hiểm xã hội một lần",
+                "legal_basis": "Điều 70 Luật Bảo hiểm xã hội số 41/2024/QH15",
+                "primary_value": total,
+                "primary_display": _fmt_vnd(total),
+                "summary": (
+                    f"Mức hưởng BHXH 1 lần ước tính (tính theo giai đoạn từ 2014 trở đi): **{_fmt_vnd(total)}** "
+                    f"(= 2,0 × {eff_years:g} năm × {_fmt_vnd(money)}/tháng)."
+                ),
+                "breakdown": [
+                    {"label": "Mức bình quân tiền lương đóng BHXH (Mbqtl)", "value": f"{_fmt_vnd(money)}/tháng"},
+                    {"label": "Thời gian đóng (đã làm tròn theo luật)", "value": f"{eff_years:g} năm"},
+                    {"label": "Hệ số áp dụng (từ 2014 trở đi)", "value": "2,0 tháng lương / mỗi năm đóng"},
+                    {"label": "Tổng mức hưởng BHXH 1 lần", "value": _fmt_vnd(total)},
+                ],
+            }
+
+    # 6. Chia thừa kế theo pháp luật (Điều 651 BLDS 2015)
+    if "thừa kế" in low and money is not None and any(k in low for k in ("vợ", "chồng", "con", "cha", "mẹ")):
+        is_common = "tài sản chung" in low or "vợ chồng" in low
+        spouse = 1 if ("vợ" in low or "chồng" in low) else 0
+        child_m = re.search(r"(\d+)\s*(?:người\s*)?con", low)
+        children = int(child_m.group(1)) if child_m else (1 if "con" in low else 0)
+        parent_m = re.search(r"(\d+)\s*(?:cha|mẹ|bố|ông bà|bậc sinh thành)", low)
+        parents = int(parent_m.group(1)) if parent_m else 0
+        heirs = spouse + children + parents
+        if heirs > 0:
+            spouse_own = round(money * 0.5) if (is_common and spouse) else 0
+            estate = money - spouse_own
+            per_heir = round(estate / heirs)
+            breakdown = []
+            if spouse_own > 0:
+                breakdown.append({"label": "50% tài sản riêng của Vợ/Chồng (Điều 66 Luật HNGĐ)", "value": _fmt_vnd(spouse_own)})
+            breakdown.append({"label": f"Di sản chia đều cho {heirs} suất hàng thừa kế thứ nhất", "value": _fmt_vnd(estate)})
+            breakdown.append({"label": "Mỗi suất thừa kế được hưởng (Điều 651 BLDS)", "value": _fmt_vnd(per_heir)})
+            if spouse:
+                breakdown.append({"label": "Tổng phần Vợ/Chồng còn sống nhận", "value": _fmt_vnd(spouse_own + per_heir)})
+            return {
+                "tool": "inheritance",
+                "title": "Tính chia thừa kế theo pháp luật (Hàng thứ nhất)",
+                "legal_basis": "Điều 651 Bộ luật Dân sự số 91/2015/QH13; Điều 66 Luật Hôn nhân và Gia đình 2014",
+                "primary_value": per_heir,
+                "primary_display": f"{_fmt_vnd(per_heir)}/suất",
+                "summary": f"Di sản đưa vào chia thừa kế là **{_fmt_vnd(estate)}** cho **{heirs} người** — mỗi suất hưởng **{_fmt_vnd(per_heir)}**.",
+                "breakdown": breakdown,
+            }
+
     return None

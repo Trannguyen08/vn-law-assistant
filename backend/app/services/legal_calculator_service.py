@@ -164,32 +164,241 @@ def calculate_pit_gross_net(
     }
 
 
+# Hệ số điều chỉnh tiền lương đã đóng BHXH (hệ số trượt giá) theo Thông tư 01/2025/TT-BLĐTBXH
+BHXH_INFLATION_FACTORS: Dict[int, float] = {
+    1995: 4.78, 1996: 4.52, 1997: 4.38, 1998: 4.06, 1999: 3.89,
+    2000: 3.96, 2001: 3.97, 2002: 3.82, 2003: 3.70, 2004: 3.43,
+    2005: 3.17, 2006: 2.95, 2007: 2.72, 2008: 2.22, 2009: 2.08,
+    2010: 1.90, 2011: 1.60, 2012: 1.47, 2013: 1.38, 2014: 1.33,
+    2015: 1.32, 2016: 1.29, 2017: 1.24, 2018: 1.20, 2019: 1.17,
+    2020: 1.13, 2021: 1.11, 2022: 1.08, 2023: 1.04, 2024: 1.00,
+    2025: 1.00, 2026: 1.00,
+}
+
+
+def _bhxh_factor(year: int) -> float:
+    if year < 1995:
+        return 5.63
+    return BHXH_INFLATION_FACTORS.get(year, 1.00)
+
+
 def calculate_bhxh_once(
     db: Session,
     *,
-    avg_salary: float,
+    avg_salary: Optional[float] = None,
     years_before_2014: float = 0.0,
     years_from_2014: float = 5.0,
+    periods: Optional[List[Dict[str, Any]]] = None,
+    apply_inflation: bool = True,
 ) -> Dict[str, Any]:
-    """Tính mức hưởng Bảo hiểm xã hội một lần (1.5 tháng/năm trước 2014 + 2 tháng/năm từ 2014)."""
-    if avg_salary <= 0:
+    """Tính mức hưởng Bảo hiểm xã hội một lần (hỗ trợ nhập theo từng giai đoạn tăng lương hoặc mức bình quân)."""
+    ref_bhxh = _doc_ref(db, "41/2024/QH15", "70", "Điều 70, Luật Bảo hiểm xã hội 2024")
+
+    if periods and len(periods) > 0:
+        seen_months: set[tuple[int, int]] = set()
+        months_pre = 0
+        months_post = 0
+        total_adjusted = 0.0
+        period_rows: List[Dict[str, Any]] = []
+
+        for idx, p in enumerate(periods, start=1):
+            fy = int(p.get("from_year", 0))
+            fm = int(p.get("from_month", 0))
+            ty = int(p.get("to_year", 0))
+            tm = int(p.get("to_month", 0))
+            sal = float(p.get("monthly_salary", 0))
+
+            if not (1 <= fm <= 12 and 1 <= tm <= 12 and 1990 <= fy <= 2030 and 1990 <= ty <= 2030):
+                raise ValueError(f"Giai đoạn {idx}: tháng/năm không hợp lệ.")
+            if (fy, fm) > (ty, tm):
+                raise ValueError(f"Giai đoạn {idx}: thời điểm bắt đầu ({fm:02d}/{fy}) phải nhỏ hơn hoặc bằng thời điểm kết thúc ({tm:02d}/{ty}).")
+            if sal <= 0:
+                raise ValueError(f"Giai đoạn {idx}: mức lương đóng BHXH phải lớn hơn 0.")
+
+            p_months = 0
+            p_adj = 0.0
+            y, m = fy, fm
+            while (y, m) <= (ty, tm):
+                if (y, m) in seen_months:
+                    raise ValueError(f"Giai đoạn {idx} bị trùng thời gian đóng tại tháng {m:02d}/{y} với giai đoạn khác.")
+                seen_months.add((y, m))
+                factor = _bhxh_factor(y) if apply_inflation else 1.0
+                p_adj += sal * factor
+                p_months += 1
+                if y < 2014:
+                    months_pre += 1
+                else:
+                    months_post += 1
+                m += 1
+                if m > 12:
+                    m = 1
+                    y += 1
+
+            total_adjusted += p_adj
+            period_rows.append(
+                {
+                    "label": f"Giai đoạn {idx}: {fm:02d}/{fy} – {tm:02d}/{ty} ({p_months} tháng)",
+                    "amount": round(p_adj),
+                    "display": _fmt_vnd(p_adj),
+                    "formula": (
+                        f"{p_months} tháng × {_fmt_vnd(sal)} × hệ số trượt giá từng năm"
+                        if apply_inflation
+                        else f"{p_months} tháng × {_fmt_vnd(sal)} (chưa tính trượt giá)"
+                    ),
+                    "citation": ref_bhxh,
+                }
+            )
+
+        total_months = months_pre + months_post
+        if total_months <= 0:
+            raise ValueError("Tổng thời gian đóng BHXH phải lớn hơn 0 tháng.")
+
+        earliest_ym = min(seen_months)
+        mbqtl = total_adjusted / total_months
+        breakdown: List[Dict[str, Any]] = list(period_rows)
+        breakdown.append(
+            {
+                "label": f"Mức bình quân tiền lương đóng BHXH — Mbqtl ({total_months} tháng)",
+                "amount": round(mbqtl),
+                "display": f"{_fmt_vnd(mbqtl)}/tháng",
+                "formula": f"{_fmt_vnd(total_adjusted)} / {total_months} tháng",
+                "citation": ref_bhxh,
+            }
+        )
+
+        if total_months < 12:
+            raw_under_1y = 0.22 * total_adjusted
+            cap_under_1y = 2.0 * mbqtl
+            total = min(raw_under_1y, cap_under_1y)
+            breakdown.append(
+                {
+                    "label": f"Mức hưởng BHXH 1 lần (đóng dưới 1 năm: {total_months} tháng)",
+                    "amount": round(total),
+                    "display": _fmt_vnd(total),
+                    "formula": f"min(22% × {_fmt_vnd(total_adjusted)}, 2 × {_fmt_vnd(mbqtl)})",
+                    "citation": ref_bhxh,
+                }
+            )
+            note = "Đóng BHXH dưới 12 tháng: mức hưởng bằng 22% tổng mức tiền lương đã đóng, tối đa bằng 02 tháng mức bình quân tiền lương tháng đóng BHXH (Khoản 3 Điều 70 Luật BHXH 2024)."
+        else:
+            # Quy tắc chuyển tháng lẻ trước 2014 sang giai đoạn từ 2014 trở đi (có lợi cho NLĐ)
+            y_pre = float(months_pre // 12)
+            rem_pre = months_pre % 12
+            post_eff_months = months_post + rem_pre
+            y_post = float(post_eff_months // 12)
+            rem_post = post_eff_months % 12
+            round_note = ""
+            if 1 <= rem_post <= 6:
+                y_post += 0.5
+                round_note = f" (lẻ {rem_post} tháng làm tròn +0,5 năm)"
+            elif rem_post >= 7:
+                y_post += 1.0
+                round_note = f" (lẻ {rem_post} tháng làm tròn +1 năm)"
+
+            part_pre = 1.5 * mbqtl * y_pre
+            part_post = 2.0 * mbqtl * y_post
+            total = part_pre + part_post
+
+            if y_pre > 0:
+                breakdown.append(
+                    {
+                        "label": f"Giai đoạn đóng trước năm 2014 ({y_pre:g} năm)",
+                        "amount": round(part_pre),
+                        "display": _fmt_vnd(part_pre),
+                        "formula": f"1,5 × {_fmt_vnd(mbqtl)} × {y_pre:g} năm",
+                        "citation": ref_bhxh,
+                    }
+                )
+            transfer_txt = f" — đã gộp {rem_pre} tháng lẻ trước 2014" if rem_pre > 0 else ""
+            breakdown.append(
+                {
+                    "label": f"Giai đoạn đóng từ năm 2014 trở đi ({y_post:g} năm{round_note})",
+                    "amount": round(part_post),
+                    "display": _fmt_vnd(part_post),
+                    "formula": f"2,0 × {_fmt_vnd(mbqtl)} × {y_post:g} năm{transfer_txt}",
+                    "citation": ref_bhxh,
+                }
+            )
+            note = (
+                "Đã tự động tính mức bình quân tiền lương (Mbqtl) qua các giai đoạn tăng lương, "
+                + ("áp dụng hệ số trượt giá theo Thông tư 01/2025/TT-BLĐTBXH " if apply_inflation else "chưa áp dụng hệ số trượt giá ")
+                + "và quy tắc làm tròn tháng lẻ (1–6 tháng = 0,5 năm; 7–11 tháng = 1 năm) theo Điều 70 Luật BHXH 2024."
+            )
+
+        # Kiểm tra điều kiện rút 1 lần theo mốc 01/07/2025 & ước tính trợ cấp hằng tháng (Điều 23 Luật BHXH 2024)
+        ref_23 = _doc_ref(db, "41/2024/QH15", "23", "Điều 23, Luật Bảo hiểm xã hội 2024")
+        ey, em = earliest_ym
+        is_before_2025_07 = (ey, em) < (2025, 7)
+        if is_before_2025_07:
+            breakdown.append(
+                {
+                    "label": "Điều kiện rút BHXH 1 lần (Luật BHXH 2024 hiệu lực 01/07/2025)",
+                    "amount": round(total),
+                    "display": "Được rút 100% một lần",
+                    "formula": f"Bắt đầu đóng từ {em:02d}/{ey} (trước 01/07/2025): được rút toàn bộ 1 lần sau 12 tháng nghỉ việc nếu đóng < 20 năm (Luật 2024 đã bỏ đề xuất chỉ cho rút 50%)",
+                    "citation": ref_bhxh,
+                }
+            )
+        else:
+            breakdown.append(
+                {
+                    "label": "Điều kiện rút BHXH 1 lần (Luật BHXH 2024 hiệu lực 01/07/2025)",
+                    "amount": 0,
+                    "display": "Không rút 1 lần diện nghỉ việc",
+                    "formula": f"Bắt đầu đóng từ {em:02d}/{ey} (từ 01/07/2025 trở đi): chỉ được rút 1 lần trong các trường hợp đặc biệt tại Khoản 1 Điều 70 (định cư, bệnh hiểm nghèo, suy giảm ≥ 81%...)",
+                    "citation": ref_bhxh,
+                }
+            )
+
+        monthly_male = max(500_000, round(total / 156))
+        monthly_female = max(500_000, round(total / 180))
+        breakdown.append(
+            {
+                "label": "Mức trợ cấp hằng tháng tối đa ước tính (nếu không rút 1 lần, hưởng từ tuổi nghỉ hưu đến 75 tuổi)",
+                "amount": monthly_male,
+                "display": f"~{_fmt_vnd(monthly_male)}/tháng",
+                "formula": f"Nam (156 tháng, 62→75 tuổi): ~{_fmt_vnd(monthly_male)}/tháng • Nữ (180 tháng, 60→75 tuổi): ~{_fmt_vnd(monthly_female)}/tháng (mức sàn 500.000 đồng/tháng + miễn phí BHYT)",
+                "citation": ref_23,
+            }
+        )
+
+        return {
+            "calculator": "bhxh_once",
+            "title": "Tính mức hưởng Bảo hiểm xã hội một lần",
+            "total_amount": round(total),
+            "total_display": _fmt_vnd(total),
+            "note": note,
+            "breakdown": breakdown,
+        }
+
+    # Chế độ nhập nhanh theo mức bình quân
+    if not avg_salary or avg_salary <= 0:
         raise ValueError("Mức bình quân tiền lương đóng BHXH phải lớn hơn 0.")
     y_pre = max(0.0, float(years_before_2014))
     y_post = max(0.0, float(years_from_2014))
     part_pre = 1.5 * avg_salary * y_pre
     part_post = 2.0 * avg_salary * y_post
     total = part_pre + part_post
-    ref_bhxh = _doc_ref(db, "41/2024/QH15", "70", "Điều 70, Luật Bảo hiểm xã hội 2024")
+    ref_23 = _doc_ref(db, "41/2024/QH15", "23", "Điều 23, Luật Bảo hiểm xã hội 2024")
+    monthly_male = max(500_000, round(total / 156))
+    monthly_female = max(500_000, round(total / 180))
 
     return {
         "calculator": "bhxh_once",
         "title": "Tính mức hưởng Bảo hiểm xã hội một lần",
         "total_amount": round(total),
         "total_display": _fmt_vnd(total),
-        "note": "Công thức tính chuẩn: 1,5 tháng Mbqtl cho mỗi năm đóng trước 2014 và 02 tháng Mbqtl cho mỗi năm đóng từ 2014 trở đi (chưa bao gồm hệ số trượt giá từng năm).",
+        "note": "Công thức tính chuẩn: 1,5 tháng Mbqtl/năm trước 2014 và 2,0 tháng Mbqtl/năm từ 2014 trở đi. Người tham gia trước 01/07/2025 vẫn được rút 100% một lần (Luật BHXH 2024 không giới hạn rút 50%); nếu không rút 1 lần có thể hưởng trợ cấp hằng tháng theo Điều 23.",
         "breakdown": [
             {"label": f"Giai đoạn đóng trước năm 2014 ({y_pre:g} năm)", "amount": round(part_pre), "display": _fmt_vnd(part_pre), "formula": f"1,5 × {_fmt_vnd(avg_salary)} × {y_pre:g} năm", "citation": ref_bhxh},
             {"label": f"Giai đoạn đóng từ năm 2014 trở đi ({y_post:g} năm)", "amount": round(part_post), "display": _fmt_vnd(part_post), "formula": f"2,0 × {_fmt_vnd(avg_salary)} × {y_post:g} năm", "citation": ref_bhxh},
+            {
+                "label": "Mức trợ cấp hằng tháng tối đa ước tính (nếu không rút 1 lần, Điều 23 Luật BHXH 2024)",
+                "amount": monthly_male,
+                "display": f"~{_fmt_vnd(monthly_male)}/tháng",
+                "formula": f"Nam (156 tháng, 62→75 tuổi): ~{_fmt_vnd(monthly_male)}/tháng • Nữ (180 tháng, 60→75 tuổi): ~{_fmt_vnd(monthly_female)}/tháng (mức sàn 500.000 đồng/tháng + miễn phí BHYT)",
+                "citation": ref_23,
+            },
         ],
     }
 

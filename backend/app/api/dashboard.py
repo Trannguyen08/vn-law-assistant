@@ -1,6 +1,10 @@
 """API Dashboard thống kê và Cài đặt hệ thống."""
 
-from fastapi import APIRouter, Depends
+from math import ceil
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -8,8 +12,20 @@ from app.core.auth import verify_admin_token
 from app.core.config import settings
 from app.core.database import get_db
 from app.crawlers.registry import get_source, list_sources
-from app.models.db_models import CatalogItem, ChatFeedback, Chunk, CrawlJob, Document, ExportHistory, Label, LegalNode, QueryAuditLog
+from app.models.db_models import (
+    CatalogItem,
+    ChatFeedback,
+    Chunk,
+    ClientActivityEvent,
+    CrawlJob,
+    Document,
+    ExportHistory,
+    Label,
+    LegalNode,
+    QueryAuditLog,
+)
 from app.models.schemas import SettingsUpdate
+from app.services.worker_scheduler import worker_scheduler
 
 router = APIRouter(prefix="/api", tags=["Dashboard & Settings"], dependencies=[Depends(verify_admin_token)])
 
@@ -193,3 +209,145 @@ def update_settings(payload: SettingsUpdate):
     if payload.embedding_model is not None:
         settings.embedding_model = payload.embedding_model.strip()
     return get_settings()
+
+
+@router.get("/dashboard/activity")
+def dashboard_activity(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=8, ge=1, le=50),
+    jobs_page: int = Query(default=1, ge=1),
+    jobs_page_size: int = Query(default=6, ge=1, le=30),
+    event_type: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Thống kê hoạt động trên Client (Chat + Bộ công cụ + Tin mới) và hoạt động Crawl có phân trang."""
+    chat_total = int(db.query(func.count(QueryAuditLog.id)).scalar() or 0)
+    tool_counts_rows = (
+        db.query(ClientActivityEvent.event_type, func.count(ClientActivityEvent.id))
+        .group_by(ClientActivityEvent.event_type)
+        .all()
+    )
+    by_feature = {"chat": chat_total}
+    for et, cnt in tool_counts_rows:
+        by_feature[str(et)] = int(cnt)
+    total_client_actions = sum(by_feature.values())
+
+    # Gộp log hoạt động gần đây của Client (ClientActivityEvent + QueryAuditLog)
+    recent_events = []
+    if not event_type or event_type == "chat":
+        q_logs = db.query(QueryAuditLog).order_by(QueryAuditLog.id.desc()).limit(60).all()
+        for qlog in q_logs:
+            recent_events.append(
+                {
+                    "id": f"chat-{qlog.id}",
+                    "event_type": "chat",
+                    "summary": f"Truy vấn Hỏi đáp AI ({qlog.domain or 'Tổng hợp'}) — {qlog.citations_count} trích dẫn",
+                    "latency_ms": round(float(qlog.latency_ms or 0), 1),
+                    "status": "blocked" if qlog.blocked_injection else ("oos" if qlog.is_out_of_scope else "ok"),
+                    "created_at": qlog.created_at.isoformat() if qlog.created_at else None,
+                }
+            )
+    if not event_type or event_type != "chat":
+        ev_query = db.query(ClientActivityEvent)
+        if event_type:
+            ev_query = ev_query.filter(ClientActivityEvent.event_type == event_type)
+        for ev in ev_query.order_by(ClientActivityEvent.id.desc()).limit(60).all():
+            recent_events.append(
+                {
+                    "id": f"ev-{ev.id}",
+                    "event_type": ev.event_type,
+                    "summary": ev.summary,
+                    "latency_ms": round(float(ev.latency_ms or 0), 1),
+                    "status": ev.status or "ok",
+                    "created_at": ev.created_at.isoformat() if ev.created_at else None,
+                }
+            )
+
+    recent_events.sort(key=lambda x: x["created_at"] or "", reverse=True)
+    ev_total = len(recent_events)
+    ev_total_pages = max(1, ceil(ev_total / page_size))
+    safe_page = min(page, ev_total_pages)
+    paged_events = recent_events[(safe_page - 1) * page_size : safe_page * page_size]
+
+    # Phân trang Crawl Jobs
+    jobs_total = int(db.query(func.count(CrawlJob.id)).scalar() or 0)
+    jobs_total_pages = max(1, ceil(jobs_total / jobs_page_size))
+    safe_jobs_page = min(jobs_page, jobs_total_pages)
+    paged_jobs = (
+        db.query(CrawlJob)
+        .order_by(CrawlJob.id.desc())
+        .offset((safe_jobs_page - 1) * jobs_page_size)
+        .limit(jobs_page_size)
+        .all()
+    )
+
+    jobs_by_status = {
+        str(k): int(v)
+        for k, v in db.query(CrawlJob.trang_thai, func.count(CrawlJob.id)).group_by(CrawlJob.trang_thai).all()
+        if k
+    }
+
+    return {
+        "client": {
+            "total_actions": total_client_actions,
+            "by_feature": by_feature,
+            "events": paged_events,
+            "page": safe_page,
+            "page_size": page_size,
+            "total": ev_total,
+            "total_pages": ev_total_pages,
+        },
+        "crawl": {
+            "total_jobs": jobs_total,
+            "by_status": jobs_by_status,
+            "jobs": [
+                {
+                    "id": j.id,
+                    "ten_job": j.ten_job,
+                    "loai_job": j.loai_job,
+                    "trang_thai": j.trang_thai,
+                    "tien_do": j.tien_do,
+                    "so_van_ban_ok": j.so_van_ban_ok,
+                    "so_van_ban_loi": j.so_van_ban_loi,
+                    "created_at": j.created_at.isoformat() if j.created_at else None,
+                    "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+                }
+                for j in paged_jobs
+            ],
+            "page": safe_jobs_page,
+            "page_size": jobs_page_size,
+            "total": jobs_total,
+            "total_pages": jobs_total_pages,
+        },
+        "worker": worker_scheduler.get_status(db),
+    }
+
+
+class WorkerScheduleUpdate(BaseModel):
+    enabled: bool = True
+    cron_expression: str = Field(default="0 2 * * *", min_length=5, max_length=60)
+    max_docs: int = Field(default=15, ge=1, le=200)
+    mode: str = Field(default="scheduled_cron")  # scheduled_cron | external_webhook_only
+    sources: Optional[List[str]] = None
+
+
+@router.get("/worker/status")
+def get_worker_status(db: Session = Depends(get_db)):
+    """Xem trạng thái và cấu hình Worker Crawl gia tăng (không chạy 24/24)."""
+    return worker_scheduler.get_status(db)
+
+
+@router.put("/worker/schedule")
+def update_worker_schedule(payload: WorkerScheduleUpdate, db: Session = Depends(get_db)):
+    """Cập nhật lịch Cron hoặc chế độ kích hoạt của Worker Crawl gia tăng."""
+    cfg = worker_scheduler.save_config(db, payload.model_dump(exclude_none=True))
+    return {"config": cfg, "status": worker_scheduler.get_status(db)}
+
+
+@router.post("/worker/run-now")
+def trigger_worker_now(
+    trigger: str = Query(default="manual"),
+    max_docs: Optional[int] = Query(default=None, ge=1, le=200),
+):
+    """Kích hoạt ngay 1 đợt đồng bộ văn bản mới (dùng cho Admin UI hoặc External Cron Webhook)."""
+    return worker_scheduler.trigger_async(trigger=trigger, max_docs=max_docs)

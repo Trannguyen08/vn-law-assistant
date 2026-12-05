@@ -413,3 +413,115 @@ def generate_legal_form_docx(
     doc.save(buf)
     filename = f"{template_id}_{now.strftime('%Y%m%d')}.docx"
     return buf.getvalue(), filename
+
+
+def generate_legal_form_preview_html(
+    template_id: str,
+    *,
+    sender_name: str,
+    sender_id_number: str = "",
+    sender_address: str = "",
+    sender_phone: str = "",
+    recipient: str = "",
+    location: str = "TP. Hồ Chí Minh",
+    incident_summary: str = "",
+    custom_requests: Optional[List[str]] = None,
+    verified_citations: Optional[List[Any]] = None,
+    db: Optional[Session] = None,
+) -> str:
+    """Sinh trang HTML xem trước khổ A4 chuẩn thể thức Nghị định 30/2020/NĐ-CP để mở trên tab mới."""
+    from html import escape as esc
+
+    tpl = FORM_TEMPLATES.get(template_id)
+    if not tpl:
+        raise ValueError(f"Mẫu đơn không hợp lệ: {template_id}")
+
+    now = datetime.now()
+    basis_entries: List[Dict[str, str]] = []
+    seen_cites: set[str] = set()
+    for item in (verified_citations or []):
+        if isinstance(item, dict):
+            c_title = (item.get("citation") or "").strip()
+            c_body = re.sub(r"\s+", " ", (item.get("content") or item.get("snippet") or "").strip())
+        else:
+            c_title = str(item or "").strip()
+            c_body = ""
+        if not c_title or not _is_relevant_citation_for_template(tpl, c_title):
+            continue
+        if not c_body:
+            c_body = _lookup_article_content_from_db(db, c_title)
+        if len(c_body) > 520:
+            c_body = c_body[:520].rstrip() + "..."
+        key = c_title.lower()
+        if key not in seen_cites:
+            seen_cites.add(key)
+            basis_entries.append({"citation": c_title, "content": c_body})
+
+    for def_item in tpl["default_legal_basis"]:
+        c_title = def_item["citation"] if isinstance(def_item, dict) else str(def_item)
+        c_body = def_item.get("content", "") if isinstance(def_item, dict) else ""
+        key = c_title.lower()
+        if key not in seen_cites:
+            seen_cites.add(key)
+            basis_entries.append({"citation": c_title, "content": c_body})
+
+    reqs = [r.strip() for r in (custom_requests or []) if r and r.strip()] or tpl["default_requests"]
+    summary_txt = (incident_summary or "").strip() or (
+        "Tôi làm đơn này kính đề nghị Quý cơ quan xem xét, giải quyết vụ việc liên quan đến quyền và lợi ích hợp pháp của tôi theo đúng quy định pháp luật hiện hành."
+    )
+
+    basis_html = "".join(
+        f"<p style='margin:6px 0;text-align:justify;'><strong>{i}. {esc(b['citation'])}</strong>"
+        + (f": {esc(b['content'])}" if b.get("content") else "")
+        + "</p>"
+        for i, b in enumerate(basis_entries[:5], start=1)
+    )
+    reqs_html = "".join(
+        f"<p style='margin:5px 0;text-align:justify;'>{i}. {esc(r)}</p>" for i, r in enumerate(reqs, start=1)
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>Xem trước — {esc(tpl['short_name'])}</title>
+<style>
+  body {{ background: #e2e8f0; margin: 0; padding: 24px; font-family: 'Times New Roman', Times, serif; color: #111; }}
+  .toolbar {{ max-width: 820px; margin: 0 auto 14px auto; display: flex; justify-content: space-between; align-items: center; font-family: system-ui, sans-serif; }}
+  .btn {{ background: #059669; color: #fff; border: none; padding: 8px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }}
+  .sheet {{ max-width: 820px; min-height: 1120px; margin: 0 auto; background: #fff; padding: 56px 56px 64px 85px; box-shadow: 0 10px 30px rgba(0,0,0,0.12); font-size: 13.5pt; line-height: 1.45; box-sizing: border-box; }}
+  @media print {{ body {{ background: #fff; padding: 0; }} .toolbar {{ display: none; }} .sheet {{ box-shadow: none; padding: 20mm 15mm 20mm 30mm; }} }}
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span style="font-size:13px;color:#334155;font-weight:600;">Xem trước Đơn từ chuẩn Nghị định 30/2020/NĐ-CP</span>
+    <button class="btn" onclick="window.print()">In / Lưu PDF</button>
+  </div>
+  <div class="sheet">
+    <div style="text-align:center;font-weight:bold;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+    <div style="text-align:center;font-weight:bold;">Độc lập - Tự do - Hạnh phúc</div>
+    <div style="text-align:center;margin-bottom:14px;">───────────────</div>
+    <div style="text-align:right;font-style:italic;margin-bottom:18px;">{esc(location or 'Việt Nam')}, ngày {now.day:02d} tháng {now.month:02d} năm {now.year}</div>
+    <h2 style="text-align:center;font-size:15pt;margin:0 0 16px 0;">{esc(tpl['title'])}</h2>
+    <p><strong>Kính gửi:</strong> {esc((recipient or tpl['default_recipient']).strip())}</p>
+    <p style="font-weight:bold;margin-top:14px;">I. THÔNG TIN NGƯỜI LÀM ĐƠN</p>
+    <p style="margin:4px 0;">- <strong>Họ và tên:</strong> {esc(sender_name.strip() or '........................................')}</p>
+    <p style="margin:4px 0;">- <strong>Số CCCD/CMND:</strong> {esc(sender_id_number.strip() or '........................................')}</p>
+    <p style="margin:4px 0;">- <strong>Địa chỉ liên hệ:</strong> {esc(sender_address.strip() or '........................................')}</p>
+    <p style="margin:4px 0;">- <strong>Số điện thoại:</strong> {esc(sender_phone.strip() or '........................................')}</p>
+    <p style="font-weight:bold;margin-top:14px;">II. NỘI DUNG SỰ VIỆC</p>
+    <p style="text-align:justify;">{esc(summary_txt)}</p>
+    <p style="font-weight:bold;margin-top:14px;">III. CĂN CỨ PHÁP LÝ ÁP DỤNG</p>
+    {basis_html}
+    <p style="font-weight:bold;margin-top:14px;">IV. YÊU CẦU GIẢI QUYẾT</p>
+    {reqs_html}
+    <p style="font-style:italic;margin-top:14px;text-align:justify;">Tôi xin cam đoan những nội dung trình bày trên đây là hoàn toàn đúng sự thật và chịu trách nhiệm trước pháp luật. Kính mong Quý cơ quan xem xét, giải quyết để bảo vệ quyền và lợi ích hợp pháp của tôi.</p>
+    <div style="margin-top:24px;text-align:right;padding-right:24px;">
+      <div style="font-weight:bold;">NGƯỜI LÀM ĐƠN</div>
+      <div style="font-style:italic;font-size:12pt;margin-bottom:56px;">(Ký và ghi rõ họ tên)</div>
+      <div style="font-weight:bold;">{esc(sender_name.strip())}</div>
+    </div>
+  </div>
+</body>
+</html>"""

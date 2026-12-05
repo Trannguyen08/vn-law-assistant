@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowRight,
@@ -21,6 +21,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  Newspaper,
   PanelLeft,
   Plus,
   Scale,
@@ -45,9 +46,11 @@ import {
   startGoogleLogin,
 } from '../api/auth'
 import { Citation, RelatedLegalDocument } from '../api/client'
+import ConfirmDialog from '../components/ConfirmDialog'
 import FileAnalyzeButton from '../components/FileAnalyzeButton'
 import LegalDocumentViewerModal, { prefetchOfficialPdfInfo } from '../components/LegalDocumentViewerModal'
 import LegalFormModal from '../components/LegalFormModal'
+import PublicTopBar from '../components/PublicTopBar'
 import VoiceInputButton from '../components/VoiceInputButton'
 
 function GoogleIcon() {
@@ -111,6 +114,7 @@ interface ChatMsg {
   keyBadges?: string[]
   matchTerms?: string[]
   mode?: string
+  isPending?: boolean
 }
 
 const LIFE_SCENARIO_GROUPS = [
@@ -605,6 +609,7 @@ function FormattedAnswer({
 }
 
 export default function ChatPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [info, setInfo] = useState<ChatInfo | null>(null)
   const [user, setUser] = useState<AuthUser | null>(null)
   const [authReady, setAuthReady] = useState(false)
@@ -638,7 +643,10 @@ export default function ChatPage() {
   const [downComment, setDownComment] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [uploadNotice, setUploadNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null)
+  const [showDeleteAllConfirm, setShowDeleteAllConfirm] = useState(false)
+  const [deletingAll, setDeletingAll] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const inputRef = useRef<HTMLInputElement>(null)
 
   const toggleLargeFont = () => {
@@ -722,14 +730,23 @@ export default function ChatPage() {
     }
   }
 
-  const handleDeleteAllSessions = async () => {
+  const handleDeleteAllSessions = () => {
     if (!user || sessions.length === 0) return
-    if (!window.confirm('Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện đã lưu?')) return
-    const resp = await authFetch('/api/chat/sessions', { method: 'DELETE' })
-    if (resp.ok) {
-      setSessions([])
-      setActiveSessionId(null)
-      setMessages([])
+    setShowDeleteAllConfirm(true)
+  }
+
+  const confirmDeleteAllSessions = async () => {
+    setDeletingAll(true)
+    try {
+      const resp = await authFetch('/api/chat/sessions', { method: 'DELETE' })
+      if (resp.ok) {
+        setSessions([])
+        setActiveSessionId(null)
+        setMessages([])
+      }
+    } finally {
+      setDeletingAll(false)
+      setShowDeleteAllConfirm(false)
     }
   }
 
@@ -778,8 +795,21 @@ export default function ChatPage() {
   }
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    const qParam = searchParams.get('q')
+    if (qParam && qParam.trim()) {
+      setInput(qParam.trim())
+      setSearchParams({}, { replace: true })
+      setTimeout(() => inputRef.current?.focus(), 100)
+    }
+  }, [searchParams, setSearchParams])
+
+  const scrollToMessageTop = (msgId: string) => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        msgRefs.current[msgId]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 40)
+    })
+  }
 
   const sendQuestion = async (questionText: string) => {
     const q = questionText.trim()
@@ -790,15 +820,39 @@ export default function ChatPage() {
     setMessages((prev) => [
       ...prev,
       userMsg,
-      { id: asstId, role: 'assistant', text: '', question: q, citations: [], keyBadges: [], matchTerms: [] },
+      {
+        id: asstId,
+        role: 'assistant',
+        text: '',
+        question: q,
+        citations: [],
+        keyBadges: [],
+        matchTerms: [],
+        isPending: true,
+      },
     ])
     setInput('')
     setLoading(true)
+    scrollToMessageTop(userMsg.id)
 
     const recentHistory = messages
       .filter((m) => m.text && m.text.trim().length > 0)
       .slice(-6)
       .map((m) => ({ role: m.role, content: m.text.slice(0, 400) }))
+
+    // Gom trọn vẹn 100% câu trả lời + căn cứ pháp lý trước khi hiển thị (tránh hiện căn cứ trước rồi tụt màn hình xuống đáy)
+    const assembled: Partial<ChatMsg> = {
+      text: '',
+      citations: [],
+      relatedDocuments: [],
+      calculations: null,
+      clarifyingQuestions: [],
+      piiRedactedTypes: [],
+      keyBadges: [],
+      matchTerms: [],
+      verification: null,
+      mode: undefined,
+    }
 
     try {
       const resp = await authFetch('/api/chat/ask', {
@@ -848,7 +902,6 @@ export default function ChatPage() {
                 setActiveSessionId(ev.session_id)
               }
               const cits: Citation[] = ev.citations || []
-              // Tải ngầm trước vị trí highlight + ảnh trang PDF cho văn bản trích dẫn #1 (tránh mở nhiều request song song gây nghẽn)
               if (cits.length > 0 && cits[0].document_id) {
                 const topDocId = cits[0].document_id
                 const docArts = cits
@@ -856,31 +909,24 @@ export default function ChatPage() {
                   .map((x) => x.dieu_so as string)
                 prefetchOfficialPdfInfo(topDocId, docArts)
               }
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === asstId
-                    ? {
-                        ...m,
-                        citations: ev.citations || [],
-                        relatedDocuments: ev.related_documents || [],
-                        calculations: ev.calculations || null,
-                        clarifyingQuestions: ev.clarifying_questions || [],
-                        piiRedactedTypes: ev.pii_redacted_types || [],
-                        keyBadges: ev.key_badges || [],
-                        matchTerms: ev.match_terms || [],
-                        mode: ev.mode,
-                      }
-                    : m,
-                ),
-              )
+              assembled.citations = ev.citations || []
+              assembled.relatedDocuments = ev.related_documents || []
+              assembled.calculations = ev.calculations || null
+              assembled.clarifyingQuestions = ev.clarifying_questions || []
+              assembled.piiRedactedTypes = ev.pii_redacted_types || []
+              assembled.keyBadges = ev.key_badges || []
+              assembled.matchTerms = ev.match_terms || []
+              assembled.mode = ev.mode
             } else if (ev.type === 'token') {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === asstId ? { ...m, text: m.text + ev.text } : m)),
-              )
+              assembled.text = (assembled.text || '') + (ev.text || '')
             } else if (ev.type === 'verification' && ev.verification) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === asstId ? { ...m, verification: ev.verification } : m)),
-              )
+              assembled.verification = ev.verification
+            } else if (ev.type === 'clear_citations') {
+              assembled.citations = []
+              assembled.relatedDocuments = []
+              assembled.keyBadges = []
+              assembled.matchTerms = []
+              assembled.verification = null
             } else if (ev.type === 'done' && user) {
               reloadSessions()
             }
@@ -889,12 +935,23 @@ export default function ChatPage() {
           }
         }
       }
+
+      // Hiển thị đầy đủ 100% từ trên xuống và đặt trọng tâm màn hình ngay đầu câu trả lời
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === asstId ? { ...m, ...assembled, isPending: false } : m,
+        ),
+      )
+      scrollToMessageTop(asstId)
     } catch (err: any) {
       setMessages((prev) =>
         prev.map((m) =>
-          m.id === asstId ? { ...m, text: `Lỗi: ${err.message || 'Không thể xử lý câu hỏi.'}` } : m,
+          m.id === asstId
+            ? { ...m, text: `Lỗi: ${err.message || 'Không thể xử lý câu hỏi.'}`, isPending: false }
+            : m,
         ),
       )
+      scrollToMessageTop(asstId)
     } finally {
       setLoading(false)
     }
@@ -915,34 +972,35 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="h-screen flex overflow-hidden bg-slate-50 text-slate-900">
-      {/* Left Sidebar — Full height app rail */}
-      <aside
-        className={`${
-          sidebarOpen ? 'w-72' : 'w-0 overflow-hidden border-r-0'
-        } shrink-0 bg-white border-r border-slate-200 flex flex-col transition-all duration-200`}
-      >
-        {/* Brand header inside sidebar */}
-        <div className="h-14 px-4 border-b border-slate-200 flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-700 to-indigo-800 flex items-center justify-center shadow-sm shrink-0">
-            <Scale className="w-4 h-4 text-white" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="font-bold text-slate-900 text-sm leading-tight truncate">LegalVN</h1>
-            <p className="text-[11px] text-slate-500 truncate">Trợ lý Tra cứu Pháp luật</p>
-          </div>
-        </div>
+    <div className="h-screen flex flex-col overflow-hidden bg-slate-50 text-slate-900">
+      {/* Unified Top Bar — cố định 100% vị trí Logo & Nav trên mọi trang */}
+      <PublicTopBar onOpenFormModal={() => setFormModalState({ open: true })} />
 
-        {/* New Chat button */}
-        <div className="p-3 shrink-0">
-          <button
-            onClick={handleNewChat}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            Cuộc trò chuyện mới
-          </button>
-        </div>
+      {/* Body: Left Chat History Rail + Right Main Chat Workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        <aside
+          className={`${
+            sidebarOpen ? 'w-68 sm:w-72' : 'w-0 overflow-hidden border-r-0'
+          } shrink-0 bg-white border-r border-slate-200 flex flex-col transition-all duration-200`}
+        >
+          {/* New Chat button + nút ẩn sidebar nằm gọn ngay trong sidebar */}
+          <div className="p-3 flex items-center gap-2 shrink-0">
+            <button
+              onClick={handleNewChat}
+              className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition shadow-sm shadow-blue-600/20"
+            >
+              <Plus className="w-4 h-4" />
+              Cuộc trò chuyện mới
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              title="Thu gọn thanh lịch sử"
+              className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition shrink-0"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+          </div>
 
         {/* Saved Sessions list */}
         <div className="flex-1 overflow-y-auto px-3 pb-3">
@@ -1012,39 +1070,8 @@ export default function ChatPage() {
           )}
         </div>
 
-        {/* Sidebar Footer: Quick Legal Toolkit + User Profile + Admin Link */}
-        <div className="border-t border-slate-200 p-3 space-y-2 shrink-0 bg-slate-50/70">
-          <div className="grid grid-cols-2 gap-1.5 pb-1">
-            <Link
-              to="/tools/diff"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-blue-400 hover:text-blue-700 text-[11px] font-semibold text-slate-700 transition"
-            >
-              <FileDiff className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="truncate">So sánh Luật</span>
-            </Link>
-            <Link
-              to="/tools/contract-scan"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-red-400 hover:text-red-700 text-[11px] font-semibold text-slate-700 transition"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 text-red-600 shrink-0" />
-              <span className="truncate">Quét Hợp đồng</span>
-            </Link>
-            <Link
-              to="/tools/calculators"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:text-indigo-700 text-[11px] font-semibold text-slate-700 transition"
-            >
-              <Calculator className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-              <span className="truncate">Tính toán</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => setFormModalState({ open: true })}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800 transition"
-            >
-              <FileSignature className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-              <span className="truncate">Tạo Đơn .DOCX</span>
-            </button>
-          </div>
+        {/* Sidebar Footer: User Profile gọn gàng */}
+        <div className="border-t border-slate-200 p-3 shrink-0 bg-slate-50/70">
           {authReady && (
             user ? (
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white border border-slate-200">
@@ -1084,111 +1111,26 @@ export default function ChatPage() {
               </button>
             )
           )}
-
-          <Link
-            to="/admin"
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            Trang Quản trị
-          </Link>
         </div>
       </aside>
 
       {/* Right Main Chat Workspace */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen">
-        {/* Single Compact Top Bar (Toggle + Filters + Corpus Stats) */}
-        <header className="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? 'Thu gọn thanh bên' : 'Mở thanh bên'}
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition shrink-0"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
-
-            <select
-              value={selectedDomain}
-              onChange={(e) => setSelectedDomain(e.target.value)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 hover:bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Tất cả lĩnh vực</option>
-              {(info?.domains || []).map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={selectedDocId}
-              onChange={(e) => setSelectedDocId(e.target.value)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 hover:bg-white text-slate-700 max-w-[180px] sm:max-w-[220px] focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Tất cả văn bản luật</option>
-              {(info?.documents || []).map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.ten} {doc.so_hieu ? `(${doc.so_hieu})` : ''}
-                </option>
-              ))}
-            </select>
-
-            {/* Cỗ máy thời gian Pháp luật (Legal Time Machine) */}
-            <div
-              title="Cỗ máy thời gian: chọn ngày xảy ra sự việc để tra đúng luật có hiệu lực tại thời điểm đó"
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition ${
-                asOfDate
-                  ? 'bg-purple-50 border-purple-300 text-purple-900 font-semibold'
-                  : 'bg-slate-50 border-slate-200 text-slate-600'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-              <span className="text-[11px] whitespace-nowrap">Ngày sự việc:</span>
-              <input
-                type="date"
-                aria-label="Ngày xảy ra sự việc"
-                value={asOfDate}
-                onChange={(e) => setAsOfDate(e.target.value)}
-                className="bg-transparent text-xs focus:outline-none w-[112px]"
-              />
-              {asOfDate && (
-                <button
-                  type="button"
-                  onClick={() => setAsOfDate('')}
-                  className="text-[11px] text-purple-700 hover:underline ml-0.5"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
-            <button
-              type="button"
-              onClick={toggleLargeFont}
-              title={largeFont ? 'Đang bật cỡ chữ lớn — Bấm để về cỡ chữ mặc định' : 'Bật cỡ chữ lớn dễ đọc (A+)'}
-              className={`px-2.5 py-1 rounded-lg border font-bold text-xs transition ${
-                largeFont
-                  ? 'bg-blue-700 text-white border-blue-700 shadow-sm'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              {largeFont ? 'A+' : 'A / A+'}
-            </button>
-            {info?.has_data && (
-              <span className="hidden lg:inline px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
-                {info.total_documents} văn bản • {info.total_chunks} đoạn luật
-              </span>
-            )}
-          </div>
-        </header>
-
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+        {!sidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            title="Mở lịch sử trò chuyện"
+            className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-600 hover:text-blue-700 hover:border-blue-300 transition"
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Lịch sử</span>
+          </button>
+        )}
         {/* Scrollable Messages Viewport */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
           <div
-            className="max-w-6xl mx-auto w-full flex flex-col min-h-full"
+            className="max-w-4xl mx-auto w-full flex flex-col min-h-full"
             style={largeFont ? { zoom: 1.12 } : undefined}
           >
             {info && !info.has_data && (
@@ -1208,45 +1150,36 @@ export default function ChatPage() {
             )}
 
             {messages.length === 0 ? (
-              <div className="my-auto py-8">
-                <div className="text-center mb-7">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-700 to-indigo-800 flex items-center justify-center shadow-md mx-auto mb-4">
+              <div className="my-auto py-8 max-w-3xl mx-auto w-full space-y-7">
+                <div className="text-center space-y-2.5">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center shadow-md shadow-blue-600/20 mx-auto">
                     <Scale className="w-6 h-6 text-white" />
                   </div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-100 text-blue-700 text-xs font-semibold mb-2.5">
-                    <Sparkles className="w-3.5 h-3.5" /> Trả lời nổi bật trọng tâm • Highlight đa trang trên văn bản Quốc hội
-                  </div>
-                  <h2 className="text-2xl font-bold text-slate-900">
-                    Bạn muốn tra cứu quy định pháp luật nào?
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                    Hỏi đáp Pháp luật Việt Nam
                   </h2>
-                  <p className="text-sm text-slate-500 mt-1.5">
-                    Hỏi tự nhiên bằng văn nói đời thường — hệ thống tự tìm đúng Điều/Khoản và trích dẫn văn bản gốc.
+                  <p className="text-sm text-slate-500">
+                    Trả lời ngắn gọn kèm trích dẫn Điều/Khoản & mở thẳng văn bản gốc.
                   </p>
                 </div>
 
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {LIFE_SCENARIO_GROUPS.map((group, gIdx) => (
-                    <div
-                      key={gIdx}
-                      className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm flex flex-col gap-2.5"
-                    >
-                      <div className="text-xs font-bold uppercase tracking-wide text-blue-800 border-b border-slate-100 pb-2">
-                        {group.title}
-                      </div>
-                      <div className="flex flex-col gap-2">
-                        {group.questions.map((sq, qIdx) => (
-                          <button
-                            key={qIdx}
-                            type="button"
-                            onClick={() => sendQuestion(sq)}
-                            className="text-left p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/80 hover:border-blue-300 text-[13.5px] text-slate-800 leading-snug transition"
-                          >
-                            {sq}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+                {/* 6 câu hỏi gợi ý gọn gàng, dễ chọn */}
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {LIFE_SCENARIO_GROUPS.flatMap((g) => g.questions)
+                    .slice(0, 6)
+                    .map((sq, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => sendQuestion(sq)}
+                        className="group text-left px-4 py-3 rounded-2xl bg-white hover:bg-blue-50/70 border border-slate-200/90 hover:border-blue-300 shadow-sm hover:shadow transition flex items-center justify-between gap-2.5"
+                      >
+                        <span className="text-[13.5px] font-medium text-slate-700 group-hover:text-blue-900 leading-snug">
+                          {sq}
+                        </span>
+                        <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition shrink-0" />
+                      </button>
+                    ))}
                 </div>
               </div>
             ) : (
@@ -1254,11 +1187,28 @@ export default function ChatPage() {
                 {messages.map((m) => (
                   <div
                     key={m.id}
-                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                    ref={(el) => {
+                      msgRefs.current[m.id] = el
+                    }}
+                    className={`flex scroll-mt-4 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     {m.role === 'user' ? (
                       <div className="max-w-[82%] rounded-2xl rounded-br-sm px-5 py-3.5 text-[15.5px] bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm leading-relaxed">
                         {m.text}
+                      </div>
+                    ) : m.isPending ? (
+                      <div className="w-full bg-white border border-blue-200/80 rounded-2xl shadow-sm p-5 flex items-center gap-3.5">
+                        <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                          <Scale className="w-4 h-4 animate-pulse" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-800">
+                            Đang tra cứu văn bản pháp luật & tổng hợp câu trả lời...
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            Hệ thống đang đối chiếu Điều/Khoản và kiểm chứng trích dẫn trước khi hiển thị đầy đủ.
+                          </div>
+                        </div>
                       </div>
                     ) : (
                       <div className="w-full bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
@@ -1293,31 +1243,16 @@ export default function ChatPage() {
                               </span>
                             )}
                             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 text-blue-100">
-                              {m.mode === 'gemini'
-                                ? 'Gemini Legal RAG'
-                                : m.mode === 'claude'
-                                  ? 'Claude RAG'
-                                  : 'Trích xuất căn cứ trực tiếp'}
+                              {m.mode === 'calculator_fast'
+                                ? 'Tính toán Pháp lý nhanh'
+                                : m.mode === 'gemini'
+                                  ? 'Gemini Legal RAG'
+                                  : m.mode === 'claude'
+                                    ? 'Claude RAG'
+                                    : 'Trích xuất căn cứ trực tiếp'}
                             </span>
                           </div>
                         </div>
-
-                        {/* Highlighted Key Facts Banner */}
-                        {m.keyBadges && m.keyBadges.length > 0 && (
-                          <div className="px-5 py-3 bg-amber-50/90 border-b border-amber-200/80 flex flex-wrap items-center gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
-                              Thông tin nổi bật:
-                            </span>
-                            {m.keyBadges.map((b, i) => (
-                              <span
-                                key={i}
-                                className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-xs font-bold border border-amber-300 shadow-sm"
-                              >
-                                {b}
-                              </span>
-                            ))}
-                          </div>
-                        )}
 
                         {/* Formatted Answer Body */}
                         <div className="p-5">
@@ -1812,6 +1747,20 @@ export default function ChatPage() {
           </p>
         </footer>
       </div>
+      </div>
+
+      {/* Custom Confirm Modal (thay thế window.confirm mặc định của trình duyệt) */}
+      <ConfirmDialog
+        open={showDeleteAllConfirm}
+        title="Xóa toàn bộ lịch sử trò chuyện?"
+        message={`Bạn sắp xóa vĩnh viễn ${sessions.length} cuộc trò chuyện đã lưu. Hành động này không thể hoàn tác.`}
+        confirmLabel="Xóa tất cả"
+        cancelLabel="Giữ lại"
+        variant="danger"
+        loading={deletingAll}
+        onConfirm={confirmDeleteAllSessions}
+        onCancel={() => setShowDeleteAllConfirm(false)}
+      />
 
       {/* Auto Legal Form (.DOCX) Generator Modal */}
       <LegalFormModal

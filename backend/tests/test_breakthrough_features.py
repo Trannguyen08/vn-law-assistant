@@ -108,6 +108,20 @@ def test_compute_legal_diff_integration():
         body = r_api.json()
         assert len(body["items"]) == 2  # Chỉ Điều 2 (modified) & Điều 3 (added)
         assert client.post("/api/tools/diff", json={"old_doc_id": d1.id, "new_doc_id": d1.id}).status_code == 400
+
+        # Kiểm tra API POST /api/tools/diff/upload (user tự dán / tải 2 văn bản)
+        r_up = client.post(
+            "/api/tools/diff/upload",
+            data={
+                "old_text": "Điều 1. Giá thuê nhà là 5.000.000 đồng/tháng.\nĐiều 2. Thời hạn thuê là 12 tháng.",
+                "new_text": "Điều 1. Giá thuê nhà là 7.000.000 đồng/tháng.\nĐiều 2. Thời hạn thuê là 12 tháng.",
+                "only_changed": "true",
+            },
+        )
+        assert r_up.status_code == 200
+        up_body = r_up.json()
+        assert up_body["summary"]["modified"] == 1
+        assert len(up_body["items"]) == 1
     finally:
         for u in ("https://test.local/diff-old-1", "https://test.local/diff-new-1"):
             row = db.query(Document).filter(Document.url == u).first()
