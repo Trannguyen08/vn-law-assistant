@@ -10,13 +10,69 @@ from typing import Any, Dict, List, Optional
 
 from rank_bm25 import BM25Okapi
 from sqlalchemy.orm import Session
+import yaml
 
-from app.core.config import settings
+from app.core.config import ROOT_DIR, settings
 from app.models.db_models import Chunk, Document, LegalNode
 
 logger = logging.getLogger(__name__)
 
 MAX_CHUNK_CHARS = 1600
+
+_GENERIC_SQL_TERMS = {
+    "không", "trước", "sau", "việc", "xử", "lý", "sao", "nào", "quy", "định",
+    "theo", "pháp", "luật", "người", "hành", "nhà", "nước", "thực", "hiện",
+    "được", "phải", "trường", "hợp", "trong", "ngoài", "những", "khác", "bằng",
+    "nhiều", "một", "hai", "năm", "tháng", "ngày", "thời", "gian", "mức",
+    "cách", "làm", "nếu", "khi", "còn", "đang", "chưa", "về", "với", "từ",
+    "đến", "tại", "bị", "cho", "của", "các", "và", "hoặc", "hay", "là", "có",
+    "tính", "bao", "nhiêu", "sử", "dụng", "liên", "quan", "đối", "với",
+}
+
+_SERVERLESS_SYNONYMS_CACHE: Optional[List[tuple[List[str], List[str]]]] = None
+
+
+def _load_serverless_synonyms() -> List[tuple[List[str], List[str]]]:
+    """Nạp bảng đồng nghĩa pháp lý dùng chung cho chế độ tìm kiếm SQL serverless."""
+    global _SERVERLESS_SYNONYMS_CACHE
+    if _SERVERLESS_SYNONYMS_CACHE is not None:
+        return _SERVERLESS_SYNONYMS_CACHE
+
+    loaded: List[tuple[List[str], List[str]]] = []
+    syn_path = ROOT_DIR / "config" / "legal_synonyms.yaml"
+    try:
+        if syn_path.exists():
+            data = yaml.safe_load(syn_path.read_text(encoding="utf-8")) or {}
+            for entry in data.get("synonyms") or []:
+                cols = [str(x).strip().lower() for x in (entry.get("colloquial") or []) if str(x).strip()]
+                legs = [str(x).strip() for x in (entry.get("legal") or []) if str(x).strip()]
+                if cols and legs:
+                    loaded.append((cols, legs))
+    except Exception as exc:
+        logger.warning("Không thể nạp legal_synonyms.yaml cho serverless search: %s", exc)
+    _SERVERLESS_SYNONYMS_CACHE = loaded
+    return loaded
+
+
+def _expand_serverless_query(query: str) -> tuple[str, List[str]]:
+    """Mở rộng câu hỏi đời thường sang thuật ngữ pháp lý từ config/legal_synonyms.yaml."""
+    q_low = (query or "").lower()
+    if not q_low.strip():
+        return query, []
+
+    matched_legals: List[str] = []
+    seen = set()
+    for cols, legs in _load_serverless_synonyms():
+        if any(re.search(r"(?<!\w)" + re.escape(c) + r"(?!\w)", q_low) for c in cols):
+            for lg in legs:
+                lg_low = lg.lower()
+                if lg_low not in seen:
+                    seen.add(lg_low)
+                    matched_legals.append(lg)
+
+    if not matched_legals:
+        return query, []
+    return f"{query} {' '.join(matched_legals)}".strip(), matched_legals
 
 
 VI_STOPWORDS = {
@@ -246,64 +302,186 @@ class LegalSearchIndex:
         document_id: Optional[int] = None,
         linh_vuc: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Tìm nhanh trên Serverless (< 3MB RAM): tiền lọc bằng SQL rồi chấm điểm BM25 trên <= 160 chunk ứng viên."""
-        from sqlalchemy import or_
+        """Tìm nhanh trên Serverless (< 3MB RAM): mở rộng đồng nghĩa pháp lý + xếp hạng trực tiếp trong SQL trước LIMIT."""
+        from sqlalchemy import case, literal, or_
 
-        q_tokens = _tokenize_vi(query)
-        q_unigrams = sorted({t for t in q_tokens if "_" not in t}, key=len, reverse=True)[:6]
+        expanded_query, matched_legals = _expand_serverless_query(query)
+        orig_tokens = _tokenize_vi(query)
+        q_tokens = _tokenize_vi(expanded_query)
+        if not q_tokens:
+            return []
+
+        q_unigrams = sorted({t for t in q_tokens if "_" not in t}, key=len, reverse=True)
         q_bigrams = {t for t in q_tokens if "_" in t}
+        orig_unigrams = {t for t in orig_tokens if "_" not in t}
+        orig_bigrams = {t for t in orig_tokens if "_" in t}
+        selective_unigrams = [u for u in q_unigrams if len(u) >= 3 and u not in _GENERIC_SQL_TERMS][:8]
 
-        stmt = (
-            db.query(
-                Chunk.id,
-                Chunk.document_id,
-                Chunk.citation,
-                Chunk.content,
-                Document.ten,
-                Document.so_hieu,
-                Document.linh_vuc,
-                Document.url,
-            )
-            .join(Document, Chunk.document_id == Document.id)
-        )
-        if document_id is not None:
-            stmt = stmt.filter(Chunk.document_id == document_id)
-        if linh_vuc:
-            stmt = stmt.filter(Document.linh_vuc.ilike(linh_vuc))
+        # Tách cụm từ gốc (ưu tiên cao hơn) và cụm từ mở rộng đồng nghĩa
+        orig_phrase_terms: List[str] = []
+        syn_phrase_terms: List[str] = []
+        seen_phrases = set()
 
-        kw_filters = []
-        for term in q_unigrams[:5]:
-            kw_filters.append(Chunk.content.ilike(f"%{term}%"))
-            kw_filters.append(Chunk.citation.ilike(f"%{term}%"))
-            kw_filters.append(Document.ten.ilike(f"%{term}%"))
-        sh_m = re.search(r"\b(\d{1,4}/\d{4}(?:/[A-ZĐ0-9-]+)?)\b", query or "", re.IGNORECASE)
+        def _add_phrase(p: str, target_list: List[str]) -> None:
+            p_clean = re.sub(r"\s+", " ", (p or "").strip().lower())
+            if len(p_clean) < 4 or p_clean in seen_phrases:
+                return
+            words = p_clean.split()
+            if all(w in _GENERIC_SQL_TERMS for w in words):
+                return
+            seen_phrases.add(p_clean)
+            target_list.append(p_clean)
+
+        # 1) Cụm từ trực tiếp từ câu hỏi gốc (luôn được ưu tiên điểm cao hơn)
+        for bg in sorted(orig_bigrams):
+            _add_phrase(bg.replace("_", " "), orig_phrase_terms)
+        # Bổ sung cụm 3 từ gốc nếu có (vd: "thời gian thử việc" -> có "thời gian thử", "gian thử việc")
+        orig_raw = [w for w in re.sub(r"[^\w\sàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", " ", (query or "").lower()).split() if len(w) > 1]
+        for idx in range(0, len(orig_raw) - 2):
+            tri = orig_raw[idx: idx + 3]
+            if not all(w in _GENERIC_SQL_TERMS for w in tri) and tri[0] not in VI_STOPWORDS and tri[-1] not in VI_STOPWORDS:
+                _add_phrase(" ".join(tri), orig_phrase_terms)
+
+        # 2) Cụm 3-4 từ & 2 từ từ legal synonyms
+        legal_core_stop = {"của", "khi", "và", "các", "theo", "trong", "về", "với", "ít", "nhất"}
+        for lg in matched_legals:
+            lg_clean = re.sub(r"\s+", " ", lg.strip().lower())
+            if len(lg_clean) <= 36:
+                _add_phrase(lg_clean, syn_phrase_terms)
+            else:
+                lg_words = [w for w in re.split(r"[\s,.;:]+", lg_clean) if len(w) > 1]
+                for span in (4, 3):
+                    for idx in range(0, len(lg_words) - span + 1):
+                        win = lg_words[idx: idx + span]
+                        if win[0] in legal_core_stop or win[-1] in legal_core_stop:
+                            continue
+                        _add_phrase(" ".join(win), syn_phrase_terms)
+
+        for bg in sorted(q_bigrams - orig_bigrams):
+            _add_phrase(bg.replace("_", " "), syn_phrase_terms)
+
+        orig_phrase_terms = orig_phrase_terms[:6]
+        syn_phrase_terms = syn_phrase_terms[:6]
+        phrase_terms = (orig_phrase_terms + syn_phrase_terms)[:10]
+
+        sh_m = re.search(r"\b(\d{1,4}/\d{4}(?:/[A-ZĐ0-9-]+)?)\b", expanded_query or "", re.IGNORECASE)
+        dieu_m = re.search(r"\bđiều\s+(\d+[a-z]?)\b", expanded_query or "", re.IGNORECASE)
+
+        score_expr = literal(0)
         if sh_m:
-            kw_filters.append(Document.so_hieu.ilike(f"%{sh_m.group(1)}%"))
-        dieu_m = re.search(r"\bđiều\s+(\d+[a-z]?)\b", query or "", re.IGNORECASE)
+            score_expr = score_expr + case((Document.so_hieu.ilike(f"%{sh_m.group(1)}%"), 15), else_=0)
         if dieu_m:
-            kw_filters.append(Chunk.citation.ilike(f"Điều {dieu_m.group(1)}%"))
-        if kw_filters:
-            stmt = stmt.filter(or_(*kw_filters))
+            score_expr = score_expr + case((Chunk.citation.ilike(f"Điều {dieu_m.group(1)}%"), 12), else_=0)
+        for p in orig_phrase_terms:
+            score_expr = score_expr + case(
+                (or_(Chunk.content.ilike(f"%{p}%"), Chunk.citation.ilike(f"%{p}%")), 8),
+                else_=0,
+            )
+            score_expr = score_expr + case((Document.ten.ilike(f"%{p}%"), 5), else_=0)
+        for p in syn_phrase_terms:
+            score_expr = score_expr + case(
+                (or_(Chunk.content.ilike(f"%{p}%"), Chunk.citation.ilike(f"%{p}%")), 4),
+                else_=0,
+            )
+            score_expr = score_expr + case((Document.ten.ilike(f"%{p}%"), 3), else_=0)
+        for u in selective_unigrams[:6]:
+            score_expr = score_expr + case(
+                (or_(Document.ten.ilike(f"%{u}%"), Chunk.citation.ilike(f"%{u}%")), 3),
+                else_=0,
+            )
+            score_expr = score_expr + case((Chunk.content.ilike(f"%{u}%"), 1), else_=0)
 
-        rows = stmt.limit(160).all()
+        def _base_stmt():
+            s = (
+                db.query(
+                    Chunk.id,
+                    Chunk.document_id,
+                    Chunk.citation,
+                    Chunk.content,
+                    Document.ten,
+                    Document.so_hieu,
+                    Document.linh_vuc,
+                    Document.url,
+                )
+                .join(Document, Chunk.document_id == Document.id)
+            )
+            if document_id is not None:
+                s = s.filter(Chunk.document_id == document_id)
+            if linh_vuc:
+                s = s.filter(Document.linh_vuc.ilike(linh_vuc))
+            return s
+
+        high_precision_filters = []
+        if sh_m:
+            high_precision_filters.append(Document.so_hieu.ilike(f"%{sh_m.group(1)}%"))
+        if dieu_m:
+            high_precision_filters.append(Chunk.citation.ilike(f"Điều {dieu_m.group(1)}%"))
+        for p in phrase_terms:
+            high_precision_filters.append(Chunk.content.ilike(f"%{p}%"))
+            high_precision_filters.append(Chunk.citation.ilike(f"%{p}%"))
+            high_precision_filters.append(Document.ten.ilike(f"%{p}%"))
+        for u in selective_unigrams[:4]:
+            high_precision_filters.append(Document.ten.ilike(f"%{u}%"))
+
+        rows = []
+        if high_precision_filters:
+            rows = (
+                _base_stmt()
+                .filter(or_(*high_precision_filters))
+                .order_by(score_expr.desc())
+                .limit(120)
+                .all()
+            )
+
+        if len(rows) < max(top_k, 8):
+            broad_terms = selective_unigrams[:6] or q_unigrams[:5]
+            broad_filters = list(high_precision_filters)
+            for term in broad_terms:
+                broad_filters.append(Chunk.content.ilike(f"%{term}%"))
+                broad_filters.append(Chunk.citation.ilike(f"%{term}%"))
+                broad_filters.append(Document.ten.ilike(f"%{term}%"))
+            if broad_filters:
+                rows = (
+                    _base_stmt()
+                    .filter(or_(*broad_filters))
+                    .order_by(score_expr.desc())
+                    .limit(120)
+                    .all()
+                )
+            elif not rows:
+                rows = _base_stmt().limit(120).all()
+
         if not rows:
             return []
 
-        # Pre-filter đã lọc bằng từ khóa nên không dùng IDF trừ điểm (vì df > N/2 sẽ cho IDF âm!);
-        # thay vào đó chấm trực tiếp mật độ unigram + bigram + khớp Điều / Số hiệu.
-        unigram_set = set(q_unigrams)
-        all_unigrams = {t for t in q_tokens if "_" not in t} or unigram_set
+        all_unigrams = set(q_unigrams)
         scored: List[tuple[float, Dict[str, Any]]] = []
         for cid, doc_id, citation, content, doc_ten, so_hieu, l_vuc, url in rows:
             searchable = f"{doc_ten} {so_hieu or ''} {l_vuc or ''} {citation} {content}"
+            searchable_low = searchable.lower()
+            head_low = (content or "")[:140].lower()
             doc_toks = set(_tokenize_vi(searchable))
             cit_toks = set(_tokenize_vi(f"{doc_ten} {so_hieu or ''} {citation}"))
 
-            u_hits = len(all_unigrams & doc_toks)
+            orig_u_hits = len(orig_unigrams & doc_toks)
+            orig_b_hits = len(orig_bigrams & doc_toks)
+            orig_p_hits = sum(1 for p in orig_phrase_terms if p in searchable_low)
+            head_hits = sum(1 for p in orig_phrase_terms + syn_phrase_terms if p in head_low)
+            syn_p_hits = sum(1 for p in syn_phrase_terms if p in searchable_low)
             b_hits = len(q_bigrams & doc_toks)
-            cit_hits = len(all_unigrams & cit_toks)
+            u_hits = len(all_unigrams & doc_toks)
+            cit_hits = len(orig_unigrams & cit_toks) + len(all_unigrams & cit_toks)
 
-            score = (u_hits * 1.5) + (b_hits * 3.0) + (cit_hits * 1.2)
+            score = (
+                (orig_u_hits * 2.0)
+                + (orig_b_hits * 4.5)
+                + (orig_p_hits * 5.0)
+                + (head_hits * 4.0)
+                + (syn_p_hits * 2.5)
+                + (b_hits * 2.0)
+                + (u_hits * 0.8)
+                + (cit_hits * 1.5)
+            )
             if sh_m and so_hieu and sh_m.group(1).lower() in str(so_hieu).lower():
                 score += 10.0
             if dieu_m and citation and f"điều {dieu_m.group(1).lower()}" in str(citation).lower():
