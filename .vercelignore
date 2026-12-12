@@ -1,0 +1,27 @@
+# Keep Vercel deployment bundle lean (< 250 MB) and fast to upload
+.git/
+.github/
+.venv/
+backend/.venv/
+frontend/node_modules/
+data/
+doan_demo/
+eval/
+docs/
+backend/tests/
+backend/training/
+backend/scripts/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.sqlite3
+*.onnx
+*.joblib
+*.safetensors
+*.faiss
+*.index
+*.pkl
+*.pdf
+*.mp4
+.env

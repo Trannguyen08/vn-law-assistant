@@ -262,3 +262,8 @@ Thumbs.db
 *.onnx
 *.joblib
 /models/
+
+# Vercel local project link
+.vercel/
+.vercel
+.env*

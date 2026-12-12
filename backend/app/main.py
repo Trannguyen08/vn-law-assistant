@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 def _warmup_semantic_retrieval() -> None:
     """Nạp sẵn FAISS + Embedding + Reranker vào RAM ngay khi server khởi động để câu hỏi đầu tiên phản hồi nhanh."""
-    if settings.app_env == "test":
+    if settings.app_env == "test" or settings.is_serverless:
         return
     db = SessionLocal()
     try:
@@ -65,19 +65,21 @@ async def lifespan(_app: FastAPI):
             sync_sublaws_seed(db)
     finally:
         db.close()
-    job_manager.start()
-    if settings.app_env != "test":
-        worker_scheduler.start()
-    threading.Thread(target=_warmup_semantic_retrieval, name="retrieval-warmup", daemon=True).start()
-    try:
-        from app.services.official_pdf_service import prewarm_ocr_engine_async
+    if not settings.is_serverless:
+        job_manager.start()
+        if settings.app_env != "test":
+            worker_scheduler.start()
+        threading.Thread(target=_warmup_semantic_retrieval, name="retrieval-warmup", daemon=True).start()
+        try:
+            from app.services.official_pdf_service import prewarm_ocr_engine_async
 
-        prewarm_ocr_engine_async()
-    except Exception:
-        pass
+            prewarm_ocr_engine_async()
+        except Exception:
+            pass
     yield
-    worker_scheduler.shutdown()
-    job_manager.shutdown()
+    if not settings.is_serverless:
+        worker_scheduler.shutdown()
+        job_manager.shutdown()
 
 
 app = FastAPI(
@@ -119,4 +121,6 @@ def health_check():
         "db_engine": "postgresql" if settings.is_postgres else "sqlite",
         "db_url": settings.masked_database_url,
         "db_connected": check_db_connection(),
+        "serverless": settings.is_serverless,
+        "needs_external_db": bool(settings.is_serverless and not settings.is_postgres),
     }
