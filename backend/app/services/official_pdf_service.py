@@ -16,7 +16,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 
 import httpx
-import pymupdf
+try:
+    import pymupdf
+except ImportError:  # pragma: no cover - optional in lightweight serverless deployments
+    pymupdf = None  # type: ignore[assignment]
 from bs4 import BeautifulSoup
 from sqlalchemy.orm import Session
 
@@ -1173,6 +1176,8 @@ def analyze_and_highlight_official_pdf(
     - PDF có text layer: dùng Ctrl+F C++ (`page.search_for`) xây `article_index.json` 1 lần (~15ms), sau đó O(1) (< 0.1ms).
     - PDF scan dấu đỏ: đọc từ `article_index.json` (0ms nếu đã cache); nếu chưa cache, chỉ định vị nhanh Điều chính trong ngân sách tối đa 3.5s, các Điều phụ chạy nền!
     """
+    if pymupdf is None:
+        return {"found": False, "highlights": [], "reason": "PDF viewer unavailable in lightweight serverless bundle."}
     meta = resolve_and_cache_official_pdf(db, doc)
     if not meta:
         return {"found": False}
@@ -1355,8 +1360,8 @@ def search_official_pdf_text(
     - PDF scan: tìm trên `legal_nodes` (tiếng Việt có dấu chuẩn) và ánh xạ ngay sang số trang từ `article_index` / tỷ lệ Điều.
     """
     q = (query or "").strip()
-    if not q:
-        return {"query": "", "matches": []}
+    if not q or pymupdf is None:
+        return {"query": q, "matches": []}
 
     meta = resolve_and_cache_official_pdf(db, doc)
     if not meta:
@@ -1486,6 +1491,8 @@ def render_official_pdf_page_png(
     variant: str = "official",
 ) -> Optional[bytes]:
     """Render 1 trang PDF thành PNG siêu nhanh: tra tọa độ highlight O(1) từ đúng biến thể PDF (`official` hoặc `unicode`) + LRU PNG cache."""
+    if pymupdf is None:
+        return None
     art_sig = ",".join(sorted(a.strip().lower() for a in (articles or []) if a and a.strip())[:10])
     cache_key = (doc.id, page_number, f"{variant}:{art_sig}")
     with _PAGE_PNG_LOCK:
