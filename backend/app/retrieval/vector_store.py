@@ -30,6 +30,15 @@ class FaissVectorStore:
 
     @property
     def model_name(self) -> str:
+        if bool(self.config.embedding.get("use_local_finetuned", False)):
+            local_raw = self.config.embedding.get("local_model_path")
+            if local_raw:
+                p = Path(str(local_raw))
+                if not p.is_absolute():
+                    p = Path(__file__).resolve().parents[3] / p
+                if p.exists():
+                    return str(p)
+                logger.warning("Không tìm thấy model fine-tune tại %s, fallback về model_name gốc.", p)
         return str(self.config.embedding.get("model_name", "intfloat/multilingual-e5-base"))
 
     def _is_e5_model(self) -> bool:

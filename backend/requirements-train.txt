@@ -1,0 +1,8 @@
+# Optional dependencies for ML training, embedding fine-tuning, and ONNX model export
+# Install on top of backend/requirements.txt:
+#   pip install -r backend/requirements-train.txt
+onnx>=1.16.0
+datasets>=2.20.0
+accelerate>=0.33.0
+scikit-learn>=1.5.0
+joblib>=1.4.0

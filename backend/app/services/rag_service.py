@@ -48,6 +48,8 @@ RE_LEGAL_INTENT = re.compile(
 
 # --- Cache nhẹ trong RAM (Ý 3: loại bỏ COUNT(*) 198k dòng & query trạng thái lặp mỗi request) ---
 _CACHE_LOCK = threading.Lock()
+# Giới hạn số luồng RAG nặng (FAISS + E5 + Cross-Encoder) chạy đồng thời để không làm nghẽn CPU & fast-path
+_RAG_CPU_SEMAPHORE = threading.BoundedSemaphore(value=4)
 _HAS_CHUNKS_CACHE: Tuple[Optional[bool], float] = (None, 0.0)
 _DOC_STATUS_CACHE: Dict[int, Tuple[str, float]] = {}
 _DOC_STATUS_TTL_SEC = 300.0
@@ -692,9 +694,9 @@ def _stream_gemini_answer(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY chưa được cấu hình")
     model = model_override or str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
-    timeout = min(float(rcfg.llm.get("timeout_seconds", 12.0)), 12.0)
+    timeout = min(float(rcfg.llm.get("timeout_seconds", 20.0)), 22.0)
     temperature = float(rcfg.llm.get("temperature", 0.1))
-    max_tokens = max(int(rcfg.llm.get("max_tokens", 1600)), 1400)
+    max_tokens = max(int(rcfg.llm.get("max_tokens", 2048)), 1800)
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
@@ -1056,15 +1058,16 @@ def stream_rag_answer(
             retrieval_mode = "calculator_sql_fast"
         clarifying_questions: List[Dict[str, Any]] = []
     else:
-        citations, r_meta = retrieve_citations_with_meta(
-            db,
-            question=question,
-            history=history,
-            document_id=document_id,
-            linh_vuc=linh_vuc,
-            top_k=top_k,
-            as_of_date=as_of_date,
-        )
+        with _RAG_CPU_SEMAPHORE:
+            citations, r_meta = retrieve_citations_with_meta(
+                db,
+                question=question,
+                history=history,
+                document_id=document_id,
+                linh_vuc=linh_vuc,
+                top_k=top_k,
+                as_of_date=as_of_date,
+            )
         warnings = r_meta.get("warnings") or []
         related_documents = r_meta.get("related_documents") or []
         timings = dict(r_meta.get("timings_ms") or {})

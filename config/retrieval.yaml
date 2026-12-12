@@ -14,6 +14,9 @@ embedding:
   # - "intfloat/multilingual-e5-small" (nhanh trên CPU/laptop, 384-dim, tiếng Việt tốt)
   # - "intfloat/multilingual-e5-base" hoặc "BAAI/bge-m3" (khi bật PyTorch CUDA trên GPU)
   model_name: intfloat/multilingual-e5-small
+  # Đã re-index data/index/faiss_chunks.index bằng e5-small-vn-legal; tự fallback về model_name nếu không có file local (CI)
+  use_local_finetuned: true
+  local_model_path: data/models/e5-small-vn-legal
   device: auto  # auto | cuda | cpu
   batch_size: 64
   max_passage_chars: 900
@@ -41,6 +44,15 @@ reranker:
   enabled: true
   # Cross-encoder đa ngôn ngữ hỗ trợ tiếng Việt (đổi sang "BAAI/bge-reranker-v2-m3" khi có CUDA GPU)
   model_name: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+  # auto | onnx | torch:
+  # - "torch": tối ưu nhất khi chạy chung process với PyTorch Embedding + FAISS
+  # - "onnx" + model.onnx: nhanh hơn 1.80x khi chạy standalone service (Spearman=1.0)
+  # - "onnx" + model_int8.onnx: giảm 74.9% dung lượng model (449MB -> 113MB) cho container ít RAM
+  backend: torch
+  onnx_model_path: data/models/reranker_onnx/model.onnx
+  # Cascade Learning-to-Rank Student (~2ms) để bỏ qua Cross-Encoder 12 tầng với câu hỏi đủ tự tin
+  enable_ltr_cascade: true
+  ltr_model_path: data/models/ltr_reranker.joblib
   device: auto  # auto | cuda | cpu
   batch_size: 8
   max_length: 256
@@ -77,5 +89,5 @@ llm:
   gemini_model: gemini-3.5-flash-lite
   claude_model: claude-3-5-sonnet-20241022
   temperature: 0.1
-  max_tokens: 1200
-  timeout_seconds: 15.0
+  max_tokens: 2048
+  timeout_seconds: 20.0

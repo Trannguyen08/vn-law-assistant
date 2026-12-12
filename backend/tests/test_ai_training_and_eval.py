@@ -1,0 +1,247 @@
+"""Unit & integration tests for ML training pipeline, ONNX reranker, and generation eval."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from backend.training.build_embedding_dataset import (
+    build_triplets_from_articles,
+    normalize_query,
+    split_by_document_group,
+)
+from backend.training.train_legal_classifier import train_and_evaluate_task
+from eval.run_generation_eval import run_all_generation_evals
+
+
+def test_embedding_dataset_builder_no_leakage_and_group_split():
+    articles_by_doc = {
+        101: [
+            {
+                "node_id": 1,
+                "document_id": 101,
+                "doc_name": "Bộ luật Lao động 2019",
+                "domain": "Lao động",
+                "so_thu_tu": "25",
+                "tieu_de": "Thời gian thử việc",
+                "noi_dung": "Thời gian thử việc do hai bên thỏa thuận nhưng không quá 60 ngày đối với trình độ cao đẳng trở lên.",
+            },
+            {
+                "node_id": 2,
+                "document_id": 101,
+                "doc_name": "Bộ luật Lao động 2019",
+                "domain": "Lao động",
+                "so_thu_tu": "26",
+                "tieu_de": "Tiền lương thử việc",
+                "noi_dung": "Tiền lương của người lao động trong thời gian thử việc ít nhất bằng 85% mức lương chính thức.",
+            },
+        ],
+        102: [
+            {
+                "node_id": 3,
+                "document_id": 102,
+                "doc_name": "Luật Hôn nhân và Gia đình 2014",
+                "domain": "Hôn nhân & Gia đình",
+                "so_thu_tu": "81",
+                "tieu_de": "Quyền nuôi con sau khi ly hôn",
+                "noi_dung": "Con dưới 36 tháng tuổi được giao cho mẹ trực tiếp nuôi trừ trường hợp người mẹ không đủ điều kiện.",
+            },
+            {
+                "node_id": 4,
+                "document_id": 102,
+                "doc_name": "Luật Hôn nhân và Gia đình 2014",
+                "domain": "Hôn nhân & Gia đình",
+                "so_thu_tu": "82",
+                "tieu_de": "Nghĩa vụ cấp dưỡng cho con sau khi ly hôn",
+                "noi_dung": "Cha, mẹ không trực tiếp nuôi con có nghĩa vụ cấp dưỡng cho con theo quy định của pháp luật.",
+            },
+        ],
+    }
+
+    holdout = {normalize_query("Quy định về Thời gian thử việc theo Bộ luật Lao động 2019 là gì?")}
+    triplets = build_triplets_from_articles(articles_by_doc, holdout_queries=holdout, seed=42)
+    assert len(triplets) >= 3
+    for t in triplets:
+        assert normalize_query(t["query"]) not in holdout
+        assert t["positive"] != t["hard_negative"]
+
+    train_rows, val_rows = split_by_document_group(triplets, val_ratio=0.5, seed=42)
+    train_docs = {r["document_id"] for r in train_rows}
+    val_docs = {r["document_id"] for r in val_rows}
+    assert len(train_docs & val_docs) == 0
+
+
+def test_supervised_classifier_train_and_predict(tmp_path):
+    import joblib
+    from app.pipeline.label import label_document_hybrid, predict_clause_type_ml
+    from app.pipeline.parse import ParsedNode
+
+    # Synthetic multi-document dataset (3 classes, 20 docs)
+    texts, labels, groups = [], [], []
+    templates = {
+        "Chế tài / Xử phạt": "Phạt tiền từ 5 triệu đồng đến 10 triệu đồng đối với hành vi vi phạm hành chính và xử phạt.",
+        "Hành vi bị nghiêm cấm": "Nghiêm cấm các hành vi gian lận, giả mạo hồ sơ, không được thực hiện hành vi bị cấm.",
+        "Thủ tục / Hồ sơ": "Hồ sơ gồm đơn đề nghị cấp giấy phép, nộp hồ sơ và thời hạn giải quyết trong 10 ngày.",
+    }
+    for doc_id in range(1, 22):
+        for cls_name, body in templates.items():
+            texts.append(f"{body} mã văn bản số {doc_id}")
+            labels.append(cls_name)
+            groups.append(doc_id)
+
+    pipe, metrics = train_and_evaluate_task(
+        texts, labels, groups, task_name="loai_dieu_khoan", min_class_count=10, test_size=0.25, seed=42
+    )
+    assert metrics["doc_overlap_train_test"] == 0
+    assert metrics["accuracy"] >= 0.9
+
+    model_path = tmp_path / "test_classifier.joblib"
+    joblib.dump({"version": "1.0", "clause_classifier": pipe, "domain_classifier": pipe}, model_path)
+
+    pred = predict_clause_type_ml(
+        "Xử phạt vi phạm",
+        "Phạt tiền từ 4 triệu đồng đến 6 triệu đồng đối với hành vi vi phạm.",
+        model_path=model_path,
+        min_confidence=0.3,
+    )
+    assert pred is not None
+    assert pred[0] == "Chế tài / Xử phạt"
+    assert 0.3 <= pred[1] <= 1.0
+
+    # Verify hybrid labeler emits source='ml_model'
+    node = ParsedNode(
+        temp_id=1,
+        parent_temp_id=None,
+        level="dieu",
+        so_thu_tu="7",
+        tieu_de="Xử phạt vi phạm",
+        noi_dung="Phạt tiền từ 4 triệu đồng đến 6 triệu đồng đối với hành vi vi phạm hành chính.",
+        thu_tu=1,
+    )
+    hybrid = label_document_hybrid({"ten": "Nghị định 168"}, node.noi_dung, [node], model_path=model_path)
+    assert any(lbl.get("source") == "ml_model" for lbl in hybrid)
+
+
+def test_reranker_onnx_config_fallback_graceful():
+    from app.retrieval.config import RetrievalConfig
+    from app.retrieval.reranker import CrossEncoderReranker
+
+    cfg = RetrievalConfig(
+        reranker={
+            "enabled": True,
+            "model_name": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+            "backend": "onnx",
+            "onnx_model_path": "data/models/nonexistent_reranker_test.onnx",
+            "device": "cpu",
+        }
+    )
+    reranker = CrossEncoderReranker(config=cfg)
+    assert reranker._resolve_onnx_path() is None
+    assert reranker._try_load_onnx() is False
+    assert reranker.active_backend == "unloaded"
+
+
+def test_generation_eval_harness_metrics():
+    report = run_all_generation_evals()
+    summary = report["summary"]
+    assert summary["mean_grounding_score"] >= 0.95
+    assert summary["grounded_verified_rate"] >= 0.95
+    assert summary["hallucination_detection_rate"] >= 0.95
+    assert summary["calculator_exact_accuracy"] >= 0.8
+    assert summary["abstention_accuracy"] == 1.0
+    assert summary["spurious_citation_suppression_rate"] == 1.0
+
+
+def test_local_query_router_training_and_anaphora_guard(tmp_path):
+    import joblib
+    from app.retrieval.query_understanding import predict_query_route
+    from backend.training.train_query_router import build_router_dataset, train_query_router
+
+    texts, labels = build_router_dataset(seed=42)
+    pipe, metrics = train_query_router(texts, labels, seed=42)
+    assert metrics["accuracy"] >= 0.90
+
+    model_path = tmp_path / "router.joblib"
+    joblib.dump({"version": "1.0", "router": pipe}, model_path)
+
+    r_direct = predict_query_route("Mức phạt vượt đèn đỏ xe máy theo Nghị định 168 là bao nhiêu?", model_path=model_path)
+    assert r_direct["route"] == "direct_search"
+    assert r_direct["confidence"] >= 0.7
+
+    r_follow = predict_query_route("Vậy trường hợp trên thì mức phạt là bao nhiêu?", model_path=model_path)
+    assert r_follow["route"] == "needs_rewrite"
+
+    r_oos = predict_query_route("Cách nấu phở bò Hà Nội ngon nhất là gì?", model_path=model_path)
+    assert r_oos["route"] == "out_of_scope"
+
+
+def test_cascade_ltr_features_and_fast_bypass(tmp_path):
+    import joblib
+    import numpy as np
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    from app.retrieval.config import RetrievalConfig
+    from app.retrieval.ltr_features import FEATURE_NAMES, extract_ltr_features
+    from app.retrieval.reranker import CrossEncoderReranker
+
+    candidates = [
+        {
+            "chunk_id": 1,
+            "document_name": "Bộ luật Lao động 2019",
+            "so_hieu": "45/2019/QH14",
+            "dieu": "25",
+            "structure_path": "Điều 25. Thời gian thử việc",
+            "content": "Thời gian thử việc tối đa 60 ngày đối với trình độ cao đẳng trở lên.",
+            "vector_score": 0.92,
+            "bm25_score": 14.5,
+            "rrf_score": 0.032,
+            "tinh_trang_hieu_luc": "Còn hiệu lực",
+        },
+        {
+            "chunk_id": 2,
+            "document_name": "Luật Đất đai 2024",
+            "so_hieu": "31/2024/QH15",
+            "dieu": "12",
+            "structure_path": "Điều 12. Sở hữu đất đai",
+            "content": "Đất đai thuộc sở hữu toàn dân do Nhà nước đại diện chủ sở hữu.",
+            "vector_score": 0.51,
+            "bm25_score": 1.2,
+            "rrf_score": 0.011,
+            "tinh_trang_hieu_luc": "Còn hiệu lực",
+        },
+    ]
+
+    X = extract_ltr_features("Điều 25 Bộ luật Lao động 45/2019/QH14 thời gian thử việc", candidates)
+    assert X.shape == (2, len(FEATURE_NAMES))
+    assert X[0, 6] == 1.0  # exact_dieu_match
+    assert X[0, 7] == 1.0  # exact_so_hieu_match
+
+    # Train a tiny synthetic student that clearly scores candidate 0 >> candidate 1
+    X_train = np.vstack([X] * 12)
+    y_train = np.array([6.0, -3.0] * 12, dtype=np.float32)
+    student = HistGradientBoostingRegressor(max_iter=20, min_samples_leaf=2, random_state=42).fit(X_train, y_train)
+
+    ltr_path = tmp_path / "ltr.joblib"
+    joblib.dump({"version": "1.0", "student_model": student, "cascade_margin": 0.5, "min_top1_score": 0.0}, ltr_path)
+
+    cfg = RetrievalConfig(
+        reranker={
+            "enabled": True,
+            "enable_ltr_cascade": True,
+            "ltr_model_path": str(ltr_path),
+            "input_top_k": 8,
+            "output_top_k": 2,
+            "device": "cpu",
+        }
+    )
+    reranker = CrossEncoderReranker(config=cfg)
+    out = reranker.rerank("Điều 25 Bộ luật Lao động 45/2019/QH14 thời gian thử việc", candidates, top_k=2)
+    assert len(out) >= 1
+    assert out[0]["chunk_id"] == 1
+    assert out[0]["rerank_mode"] == "ltr_cascade_fast"
+    assert reranker.cascade_hits == 1
+    # Confirm 12-layer Cross-Encoder was NEVER even loaded!
+    assert reranker._model is None

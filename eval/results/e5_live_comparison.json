@@ -1,0 +1,62 @@
+{
+  "benchmark": "Live Local Comparison: Base E5-small vs Fine-tuned e5-small-vn-legal (200,207 FAISS vectors)",
+  "vector_only_60_queries_e5_vn_legal": {
+    "model": "C:\\vn-law-assistant\\data\\models\\e5-small-vn-legal",
+    "total_vectors": 200207,
+    "num_queries": 60,
+    "recall@1": 0.55,
+    "recall@5": 0.8,
+    "mrr@10": 0.6609,
+    "mean_ms": 43.63,
+    "p50_ms": 42.81,
+    "p95_ms": 50.3
+  },
+  "pipeline_20_queries_before_base_e5_cross_encoder": {
+    "mode": "before_cross_encoder_only",
+    "enable_ltr_cascade": false,
+    "cascade_skip_rate": 0.0,
+    "num_queries": 20,
+    "recall@5": 0.4,
+    "mrr": 0.3417,
+    "total_mean_ms": 2927.97,
+    "total_p50_ms": 3295.68,
+    "total_p95_ms": 3666.62,
+    "rerank_mean_ms": 2534.34,
+    "rerank_p50_ms": 2855.84,
+    "rerank_p95_ms": 3232.95,
+    "search_mean_ms": 337.31
+  },
+  "pipeline_20_queries_before_base_e5_cascade_ltr": {
+    "mode": "after_cascade_ltr",
+    "enable_ltr_cascade": true,
+    "cascade_skip_rate": 0.5143,
+    "num_queries": 20,
+    "recall@5": 0.4,
+    "mrr": 0.35,
+    "total_mean_ms": 1844.03,
+    "total_p50_ms": 1786.1,
+    "total_p95_ms": 3518.29,
+    "rerank_mean_ms": 1504.71,
+    "rerank_p50_ms": 1418.21,
+    "rerank_p95_ms": 3191.8,
+    "search_mean_ms": 285.26
+  },
+  "pipeline_20_queries_after_finetuned_e5_cascade_ltr": {
+    "model": "C:\\vn-law-assistant\\data\\models\\e5-small-vn-legal",
+    "enable_ltr_cascade": true,
+    "cascade_skip_rate": 0.1429,
+    "num_queries": 20,
+    "recall@5": 0.75,
+    "mrr": 0.55,
+    "total_mean_ms": 843.05,
+    "total_p50_ms": 865.62,
+    "rerank_mean_ms": 585.95,
+    "search_mean_ms": 197.11
+  },
+  "deltas_vs_base_e5_cross_encoder": {
+    "recall@5_delta": 0.35,
+    "mrr_delta": 0.2083,
+    "total_speedup_x": 3.47,
+    "total_latency_reduction_pct": 71.2
+  }
+}

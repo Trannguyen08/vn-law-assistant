@@ -29,8 +29,8 @@ synonyms:
     legal: ["chung sống như vợ chồng với người khác", "vi phạm chế độ hôn nhân một vợ một chồng"]
   - colloquial: ["vợ đang bầu", "mang bầu", "có thai", "mới sinh con"]
     legal: ["vợ đang có thai, sinh con hoặc đang nuôi con dưới 12 tháng tuổi"]
-  - colloquial: ["quyền nuôi con", "ai được quyền nuôi", "ai được nuôi con", "con nhỏ ai nuôi", "giành quyền nuôi con", "nuôi con khi ly hôn"]
-    legal: ["trông nom, chăm sóc, nuôi dưỡng, giáo dục con sau khi ly hôn", "con dưới 36 tháng tuổi", "từ đủ 07 tuổi", "Điều 81"]
+  - colloquial: ["quyền nuôi con", "ai được quyền nuôi", "ai được nuôi con", "con nhỏ ai nuôi", "giành quyền nuôi con", "nuôi con khi ly hôn", "nuôi con sau ly hôn", "giao cho ai nuôi", "sau ly hôn giao cho ai nuôi"]
+    legal: ["trông nom, chăm sóc, nuôi dưỡng, giáo dục con sau khi ly hôn", "con dưới 36 tháng tuổi", "Luật Hôn nhân và Gia đình", "Điều 81"]
   - colloquial: ["chia tài sản", "tài sản vợ chồng", "của chung"]
     legal: ["tài sản chung của vợ chồng", "chia tài sản khi ly hôn"]
 
@@ -63,6 +63,8 @@ synonyms:
     legal: ["thời hạn góp vốn thành lập doanh nghiệp", "vốn điều lệ"]
 
   # Giao thông
+  - colloquial: ["xe máy", "đi xe máy", "chạy xe máy", "lái xe máy"]
+    legal: ["xe mô tô, xe gắn máy", "người điều khiển xe mô tô, xe gắn máy"]
   - colloquial: ["bằng lái xe", "trừ điểm bằng lái", "tước bằng lái"]
     legal: ["giấy phép lái xe", "điểm của giấy phép lái xe"]
   - colloquial: ["vượt đèn đỏ", "không chấp hành đèn tín hiệu", "vượt đèn vàng"]
