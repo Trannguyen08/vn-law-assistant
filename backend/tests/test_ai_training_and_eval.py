@@ -402,3 +402,65 @@ def test_electronic_document_viewer_fallback_without_pymupdf(monkeypatch, tmp_pa
     finally:
         app.dependency_overrides.pop(get_db, None)
         db.close()
+
+
+def test_serverless_sql_search_synonym_and_ranking(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.database import Base
+    from app.models.db_models import Chunk, Document
+    from app.pipeline.index import LegalSearchIndex
+
+    eng = create_engine(f"sqlite:///{(tmp_path / 'srv_rank.db').as_posix()}")
+    Base.metadata.create_all(bind=eng)
+    Sess = sessionmaker(bind=eng)
+    db = Sess()
+    try:
+        doc_noise = Document(
+            so_hieu="31/2024/QH15",
+            ten="Luật Đất đai 2024",
+            loai_van_ban="Luật",
+            linh_vuc="Đất đai",
+            nguon="vbpl",
+            url="https://example.com/dat-dai",
+        )
+        doc_labor = Document(
+            so_hieu="45/2019/QH14",
+            ten="Bộ luật Lao động 2019",
+            loai_van_ban="Bộ luật",
+            linh_vuc="Lao động",
+            nguon="vbpl",
+            url="https://example.com/blld-2019",
+        )
+        db.add_all([doc_noise, doc_labor])
+        db.flush()
+
+        # 200 chunk nhiễu chèn trước chứa các từ chung chung ("không", "trước", "việc", "xử lý")
+        for i in range(200):
+            db.add(
+                Chunk(
+                    document_id=doc_noise.id,
+                    citation=f"Điều {i + 1} — Luật Đất đai 2024",
+                    content="Việc xử lý hồ sơ đất đai không được thực hiện trước khi thẩm định bản đồ địa chính.",
+                )
+            )
+        db.add(
+            Chunk(
+                document_id=doc_labor.id,
+                citation="Điều 41 — Bộ luật Lao động 2019",
+                content=(
+                    "Nghĩa vụ của người sử dụng lao động khi đơn phương chấm dứt hợp đồng lao động trái pháp luật: "
+                    "phải nhận người lao động trở lại làm việc và bồi thường ít nhất 02 tháng tiền lương."
+                ),
+            )
+        )
+        db.commit()
+
+        monkeypatch.setenv("VERCEL", "1")
+        idx = LegalSearchIndex()
+        hits = idx.search(db, "Bị đuổi việc không báo trước thì xử lý sao?", top_k=3)
+        assert len(hits) >= 1
+        assert hits[0]["so_hieu"] == "45/2019/QH14"
+        assert "Điều 41" in hits[0]["citation"]
+    finally:
+        db.close()
