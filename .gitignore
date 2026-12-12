@@ -232,6 +232,7 @@ data/app.db
 data/app.db-shm
 data/app.db-wal
 data/coverage_audit_report.json
+data/llm_label_cache.json
 data/raw/*
 !data/raw/.gitkeep
 data/processed/*
@@ -240,6 +241,8 @@ data/exports/*
 !data/exports/.gitkeep
 data/index/*
 !data/index/.gitkeep
+data/models/
+data/training/
 
 # Draft folder (never commit)
 doan_demo/
@@ -249,3 +252,13 @@ doan_demo/
 Thumbs.db
 .vscode/
 .idea/
+
+# Vector indexes & ML model weights (never commit)
+*.faiss
+*.index
+*.npy
+*.bin
+*.safetensors
+*.onnx
+*.joblib
+/models/

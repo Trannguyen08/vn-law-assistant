@@ -1,0 +1,26 @@
+# GitHub Actions Scheduled Cron — Production Zero-Idle Incremental Crawl Worker
+# Không cần chạy container/worker 24/24: chỉ đánh thức 1 lần/ngày lúc 02:00 giờ VN (19:00 UTC)
+# để đồng bộ văn bản pháp luật mới nhất qua API Webhook bảo vệ bằng ADMIN_TOKEN.
+name: LegalVN Daily Incremental Crawl Sync
+
+on:
+  schedule:
+    - cron: "0 19 * * *" # 02:00 AM Asia/Ho_Chi_Minh hàng ngày
+  workflow_dispatch:
+    inputs:
+      max_docs:
+        description: "Số văn bản mới tối đa mỗi đợt"
+        required: false
+        default: "20"
+
+jobs:
+  trigger-incremental-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger LegalVN Incremental Worker Webhook
+        run: |
+          MAX_DOCS="${{ github.event.inputs.max_docs || '20' }}"
+          curl --fail --silent --show-error -X POST \
+            "${{ secrets.LEGALVN_API_URL }}/api/worker/run-now?trigger=github_actions&max_docs=${MAX_DOCS}" \
+            -H "X-Admin-Token: ${{ secrets.LEGALVN_ADMIN_TOKEN }}" \
+            -H "Content-Type: application/json"

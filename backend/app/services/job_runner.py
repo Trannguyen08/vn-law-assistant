@@ -13,11 +13,13 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.exporters.exporter import run_export
 from app.models.db_models import CatalogItem, CrawlJob, Document, ExportHistory
 from app.models.schemas import CrawlJobCreate
 from app.pipeline.index import search_index
+from app.retrieval.chunker import rechunk_all_documents
 from app.services.pipeline_service import (
     crawl_and_process_catalog_item,
     ingest_demo_documents,
@@ -49,9 +51,46 @@ class JobManager:
             if not self.scheduler.running:
                 self.scheduler = BackgroundScheduler(timezone="Asia/Ho_Chi_Minh")
                 self.scheduler.start()
+            # Tự động đồng bộ Dự thảo & kiểm tra chuyển trạng thái khi được thông qua mỗi 12 giờ (06:00 & 18:00)
+            if settings.app_env != "test":
+                try:
+                    if not self.scheduler.get_job("auto_sync_drafts"):
+                        self.scheduler.add_job(
+                            self._run_auto_sync_drafts,
+                            trigger=CronTrigger(hour="6,18", minute="0"),
+                            id="auto_sync_drafts",
+                            replace_existing=True,
+                        )
+                        logger.info("Đã kích hoạt lịch tự động đồng bộ Dự thảo VBQPPL (06:00 & 18:00 hàng ngày).")
+                except Exception as exc:
+                    logger.warning("Không thể đăng ký lịch đồng bộ dự thảo: %s", exc)
             self._started = True
+        from app.services.error_recovery_worker import error_recovery_worker
+
+        error_recovery_worker.start()
+
+    def _run_auto_sync_drafts(self) -> None:
+        """Tác vụ định kỳ tự động cập nhật Dự thảo và nâng cấp thành văn bản chính thức khi được thông qua."""
+        db = SessionLocal()
+        try:
+            from app.services.draft_lifecycle_service import sync_drafts_from_portal
+
+            res = sync_drafts_from_portal(db, limit=25, max_pages=2)
+            logger.info(
+                "Auto-sync Dự thảo hoàn tất: tạo mới=%d, cập nhật=%d, thông qua=%d",
+                res.get("created", 0),
+                res.get("updated", 0),
+                res.get("promoted_count", 0),
+            )
+        except Exception as exc:
+            logger.warning("Auto-sync Dự thảo gặp lỗi: %s", exc)
+        finally:
+            db.close()
 
     def shutdown(self) -> None:
+        from app.services.error_recovery_worker import error_recovery_worker
+
+        error_recovery_worker.shutdown()
         if self._started:
             self.scheduler.shutdown(wait=False)
             self._started = False
@@ -92,6 +131,53 @@ class JobManager:
 
         return job
 
+    def create_discover_job(
+        self,
+        db: Session,
+        *,
+        source: str = "vbpl",
+        doc_type: str = "Nghị định",
+        limit: Optional[int] = None,
+        year_from: Optional[int] = None,
+        keyword: Optional[str] = None,
+        refresh: bool = False,
+        deduplicate_older: bool = True,
+    ) -> CrawlJob:
+        """Tạo CrawlJob loại 'discover' (quét cạn nguồn chính thống + khử trùng bản cũ + gán nhãn) chạy nền."""
+        extras: List[str] = []
+        if year_from:
+            extras.append(f"từ {year_from}")
+        if keyword:
+            extras.append(f"từ khóa '{keyword}'")
+        suffix = f" ({', '.join(extras)})" if extras else ""
+        ten_job = f"Quét cạn [{source}] — {doc_type}{suffix}"
+        job = CrawlJob(
+            ten_job=ten_job,
+            loai_job="discover",
+            tham_so={
+                "source": source,
+                "doc_type": doc_type,
+                "limit": limit,
+                "year_from": year_from,
+                "keyword": keyword,
+                "refresh": refresh,
+                "deduplicate_older": deduplicate_older,
+            },
+            trang_thai="pending",
+            tien_do=0.0,
+            tong_so=0,
+            so_van_ban_ok=0,
+            so_van_ban_loi=0,
+            failed_items=[],
+            export_files=[],
+            log="",
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        self.submit_job_id(job.id)
+        return job
+
     def _default_job_name(self, payload: CrawlJobCreate) -> str:
         if payload.loai_job == "demo_seed":
             return "Nạp dữ liệu mẫu offline (7 bộ luật)"
@@ -130,6 +216,10 @@ class JobManager:
 
     def submit_job_id(self, job_id: int) -> None:
         with self._lock:
+            if getattr(self.executor, "_shutdown", False):
+                self.executor = ThreadPoolExecutor(
+                    max_workers=self._max_workers, thread_name_prefix="legalvn-job"
+                )
             self._cancel_flags[job_id] = threading.Event()
             self._pause_flags[job_id] = threading.Event()
         self.executor.submit(self._run_job, job_id)
@@ -215,6 +305,41 @@ class JobManager:
             time.sleep(0.5)
         return bool(cancel_ev and cancel_ev.is_set())
 
+    def _sync_semantic_index(
+        self,
+        db: Session,
+        job: CrawlJob,
+        doc_ids: List[int],
+        *,
+        full_rebuild: bool = False,
+    ) -> None:
+        """Tự động đồng bộ FAISS vector index tăng dần (chỉ encode văn bản mới) sau khi crawl/reindex."""
+        if settings.app_env == "test":
+            return
+        try:
+            from app.retrieval.pipeline import get_semantic_pipeline
+
+            pipeline = get_semantic_pipeline()
+            if full_rebuild:
+                vec_stats = pipeline.rebuild_all(db)
+                self._append_log(
+                    db,
+                    job,
+                    f"Đã tái xây dựng FAISS index ({vec_stats.get('total_vectors', 0)} vectors).",
+                )
+            elif doc_ids:
+                vec_stats = pipeline.sync_documents(db, doc_ids)
+                self._append_log(
+                    db,
+                    job,
+                    f"Đã đồng bộ tăng dần FAISS index (mode={vec_stats.get('mode')}, "
+                    f"encoded={vec_stats.get('encoded_chunks', 0)} chunks mới, "
+                    f"tổng={vec_stats.get('total_vectors', 0)} vectors).",
+                )
+        except Exception as exc:
+            logger.warning("Không thể đồng bộ FAISS index tự động: %s", exc)
+            self._append_log(db, job, f"Cảnh báo: chưa đồng bộ được FAISS index tự động ({exc}).")
+
     def _run_job(self, job_id: int) -> None:
         db = SessionLocal()
         try:
@@ -238,14 +363,58 @@ class JobManager:
                 self._append_log(db, job, f"Đã nạp {len(docs)} văn bản mẫu offline vào cơ sở dữ liệu.")
                 idx_info = search_index.rebuild(db)
                 self._append_log(db, job, f"Đã xây dựng chỉ mục RAG với {idx_info['total_chunks']} chunks.")
+                self._sync_semantic_index(db, job, [d.id for d in docs], full_rebuild=False)
+
+            elif loai == "discover":
+                from app.services.legal_graph_service import discover_sublaws_from_source
+
+                def _on_progress(pct: float, msg: str) -> None:
+                    job.tien_do = pct
+                    self._append_log(db, job, msg)
+
+                res = discover_sublaws_from_source(
+                    db,
+                    source_name=params.get("source") or "vbpl",
+                    doc_type=params.get("doc_type") or "Nghị định",
+                    limit=params.get("limit"),
+                    year_from=params.get("year_from"),
+                    keyword=params.get("keyword"),
+                    refresh=bool(params.get("refresh", False)),
+                    deduplicate_older=bool(params.get("deduplicate_older", True)),
+                    progress_cb=_on_progress,
+                )
+                job.tong_so = int(res.get("discovered_raw", 0))
+                job.so_van_ban_ok = int(res.get("added_to_catalog", 0)) + int(res.get("upgraded_older", 0))
+                job.so_van_ban_loi = 0
+                job.tien_do = 100.0
+                top_domains = sorted(
+                    (res.get("by_domain") or {}).items(),
+                    key=lambda kv: kv[1],
+                    reverse=True,
+                )[:6]
+                domain_summary = ", ".join(f"{k}: {v}" for k, v in top_domains) or "không có"
+                self._append_log(
+                    db,
+                    job,
+                    f"Hoàn tất quét cạn [{res['source']} — {res['doc_type']}]: "
+                    f"quét thô {res['discovered_raw']} mục → loại {res['deduplicated_older']} bản cũ cùng chủ đề → "
+                    f"thêm mới {res['added_to_catalog']} mục, nâng cấp {res['upgraded_older']} bản cũ, "
+                    f"bỏ qua {res['skipped_existing']} đã có. Phân bố lĩnh vực: {domain_summary}.",
+                )
 
             elif loai == "reindex":
-                docs = db.query(Document).all()
-                job.tong_so = len(docs)
+                chunk_stats = rechunk_all_documents(db)
+                job.tong_so = chunk_stats["total_documents"]
                 idx_info = search_index.rebuild(db)
-                job.so_van_ban_ok = len(docs)
+                self._sync_semantic_index(db, job, [], full_rebuild=True)
+                job.so_van_ban_ok = chunk_stats["total_documents"]
                 job.tien_do = 100.0
-                self._append_log(db, job, f"Tái lập chỉ mục thành công: {idx_info['total_chunks']} chunks.")
+                self._append_log(
+                    db,
+                    job,
+                    f"Tái lập chỉ mục thành công: {chunk_stats['total_documents']} văn bản, "
+                    f"{idx_info['total_chunks']} chunks.",
+                )
 
             else:
                 items = self._select_catalog_items(db, params)
@@ -312,12 +481,16 @@ class JobManager:
                                     f"[{idx}/{len(items)}] Hoàn tất: {doc.ten} ({doc.total_articles} Điều, điểm CL: {doc.quality_score})",
                                 )
                         except Exception as exc:
+                            db.rollback()
+                            job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
+                            item = db.query(CatalogItem).filter(CatalogItem.id == item.id).first()
                             job.so_van_ban_loi += 1
                             err_msg = str(exc)[:300]
-                            item.trang_thai = "not_found" if "Không tìm thấy URL" in err_msg else "loi"
-                            item.error_message = err_msg
-                            failed_list.append({"catalog_id": item.id, "ten": item.ten, "error": err_msg})
-                            self._append_log(db, job, f"[{idx}/{len(items)}] LỖI '{item.ten}': {err_msg}")
+                            if item:
+                                item.trang_thai = "not_found" if "Không tìm thấy URL" in err_msg else "loi"
+                                item.error_message = err_msg
+                            failed_list.append({"catalog_id": item.id if item else None, "ten": item.ten if item else "", "error": err_msg})
+                            self._append_log(db, job, f"[{idx}/{len(items)}] LỖI '{item.ten if item else ''}': {err_msg}")
 
                         job.failed_items = failed_list
                         job.tien_do = round(idx * 100.0 / len(items), 1)
@@ -327,6 +500,9 @@ class JobManager:
                     if processed_docs and params.get("do_index", True):
                         idx_info = search_index.rebuild(db)
                         self._append_log(db, job, f"Đã cập nhật chỉ mục RAG ({idx_info['total_chunks']} chunks).")
+                        self._sync_semantic_index(
+                            db, job, [d.id for d in processed_docs], full_rebuild=False
+                        )
 
             # Tự động xuất file nếu người dùng chọn định dạng đầu ra trong Job
             export_formats = params.get("export_formats") or []
@@ -364,11 +540,15 @@ class JobManager:
             )
         except Exception as exc:
             logger.exception("Job #%d gặp lỗi nghiêm trọng: %s", job_id, exc)
-            job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
-            if job:
-                job.trang_thai = "failed"
-                job.finished_at = datetime.now(timezone.utc)
-                self._append_log(db, job, f"Job thất bại: {exc}")
+            try:
+                db.rollback()
+                job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
+                if job:
+                    job.trang_thai = "failed"
+                    job.finished_at = datetime.now(timezone.utc)
+                    self._append_log(db, job, f"Job thất bại: {str(exc)[:500]}")
+            except Exception as inner_exc:
+                logger.exception("Không thể cập nhật trạng thái failed cho Job #%d: %s", job_id, inner_exc)
         finally:
             with self._lock:
                 self._cancel_flags.pop(job_id, None)

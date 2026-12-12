@@ -9,11 +9,38 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import verify_admin_token
 from app.core.database import SessionLocal, get_db
-from app.models.db_models import CrawlJob
+from app.models.db_models import CatalogItem, CrawlJob
 from app.models.schemas import CrawlJobCreate, CrawlJobOut
+from app.services.error_recovery_worker import error_recovery_worker
 from app.services.job_runner import job_manager
 
 router = APIRouter(prefix="/api/jobs", tags=["Jobs"], dependencies=[Depends(verify_admin_token)])
+
+
+@router.get("/recovery-worker/status")
+def get_recovery_worker_status(db: Session = Depends(get_db)):
+    """Trạng thái realtime của Error-Recovery Worker chạy song song."""
+    from sqlalchemy import func
+
+    pending_failed_in_db = (
+        db.query(func.count(CatalogItem.id))
+        .filter(CatalogItem.trang_thai.in_(["loi", "not_found"]))
+        .scalar()
+        or 0
+    )
+    status = error_recovery_worker.get_status()
+    status["failed_in_catalog"] = int(pending_failed_in_db)
+    return status
+
+
+@router.post("/recovery-worker/enqueue-failed")
+def enqueue_all_failed_to_worker(
+    source: str = "chinhphu",
+    job_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """Đẩy toàn bộ văn bản đang ở trạng thái lỗi / not_found vào Error-Recovery Worker chạy song song."""
+    return error_recovery_worker.enqueue_all_failed(db, source_name=source, job_id=job_id)
 
 
 @router.get("", response_model=List[CrawlJobOut])
@@ -55,7 +82,8 @@ def pause_or_resume_job(job_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{job_id}/retry-failed", response_model=CrawlJobOut)
 def retry_failed(job_id: int, db: Session = Depends(get_db)):
-    new_job = job_manager.retry_failed_items(db, job_id)
+    """Kích hoạt Error-Recovery Worker chạy song song để khôi phục các mục lỗi và ghi log trực tiếp vào khung Log realtime."""
+    new_job = error_recovery_worker.submit_recovery_job(db, source_job_id=job_id)
     if not new_job:
         raise HTTPException(status_code=400, detail="Job này không có mục lỗi nào để chạy lại.")
     return new_job

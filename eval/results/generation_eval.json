@@ -1,0 +1,221 @@
+{
+  "eval_version": "1.0",
+  "summary": {
+    "mean_grounding_score": 1.0,
+    "grounded_verified_rate": 1.0,
+    "hallucination_detection_rate": 1.0,
+    "calculator_exact_accuracy": 0.8333,
+    "calculator_avg_ms": 0.269,
+    "abstention_accuracy": 1.0,
+    "spurious_citation_suppression_rate": 1.0
+  },
+  "grounding_and_hallucination": {
+    "num_cases": 8,
+    "mean_grounding_score": 1.0,
+    "grounded_verified_rate": 1.0,
+    "hallucination_detection_rate": 1.0,
+    "article_hallucination_caught": 8,
+    "numeric_hallucination_caught": 6,
+    "avg_verify_ms": 0.175,
+    "details": [
+      {
+        "id": "G01",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "partial",
+        "hallucinated_score": 0.5,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 99"
+        ],
+        "unverified_numbers": [
+          "120 ngày"
+        ]
+      },
+      {
+        "id": "G02",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "unverified",
+        "hallucinated_score": 0.0,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 28"
+        ],
+        "unverified_numbers": []
+      },
+      {
+        "id": "G03",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "unverified",
+        "hallucinated_score": 0.0,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 12"
+        ],
+        "unverified_numbers": [
+          "15 triệu"
+        ]
+      },
+      {
+        "id": "G04",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "unverified",
+        "hallucinated_score": 0.0,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 88"
+        ],
+        "unverified_numbers": [
+          "48 tháng"
+        ]
+      },
+      {
+        "id": "G05",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "partial",
+        "hallucinated_score": 0.5,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 54"
+        ],
+        "unverified_numbers": [
+          "25 năm"
+        ]
+      },
+      {
+        "id": "G06",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "unverified",
+        "hallucinated_score": 0.0,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 37"
+        ],
+        "unverified_numbers": [
+          "15 ngày"
+        ]
+      },
+      {
+        "id": "G07",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "unverified",
+        "hallucinated_score": 0.0,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 476"
+        ],
+        "unverified_numbers": []
+      },
+      {
+        "id": "G08",
+        "grounded_status": "verified",
+        "grounded_score": 1.0,
+        "hallucinated_status": "unverified",
+        "hallucinated_score": 0.0,
+        "caught": true,
+        "unverified_articles": [
+          "Điều 111"
+        ],
+        "unverified_numbers": [
+          "18 ngày"
+        ]
+      }
+    ]
+  },
+  "calculator_tool_use": {
+    "num_cases": 6,
+    "calculator_exact_accuracy": 0.8333,
+    "avg_latency_ms": 0.269,
+    "details": [
+      {
+        "id": "C01",
+        "query": "Lương gross 30 triệu/tháng, có 1 người phụ thuộc, tính thuế TNCN?",
+        "triggered": true,
+        "calculator": "personal_income_tax",
+        "passed": true,
+        "latency_ms": 0.556
+      },
+      {
+        "id": "C02",
+        "query": "Lương gross 20 triệu đồng, không có người phụ thuộc, đóng thuế TNCN bao nhiêu?",
+        "triggered": true,
+        "calculator": "personal_income_tax",
+        "passed": false,
+        "latency_ms": 0.066
+      },
+      {
+        "id": "C03",
+        "query": "Tính trợ cấp thôi việc làm việc 5 năm, lương bình quân 12 triệu/tháng",
+        "triggered": true,
+        "calculator": "severance_pay",
+        "passed": true,
+        "latency_ms": 0.373
+      },
+      {
+        "id": "C04",
+        "query": "Tính trợ cấp mất việc làm làm việc 4 năm, lương 10 triệu/tháng",
+        "triggered": true,
+        "calculator": "job_loss_allowance",
+        "passed": true,
+        "latency_ms": 0.057
+      },
+      {
+        "id": "C05",
+        "query": "Vay 100 triệu trong 12 tháng lãi suất 20%/năm thì tiền lãi bao nhiêu?",
+        "triggered": true,
+        "calculator": "loan_interest",
+        "passed": true,
+        "latency_ms": 0.53
+      },
+      {
+        "id": "C06",
+        "query": "Tính án phí dân sự sơ thẩm cho vụ tranh chấp tài sản 500 triệu đồng",
+        "triggered": true,
+        "calculator": "civil_court_fee",
+        "passed": true,
+        "latency_ms": 0.033
+      }
+    ]
+  },
+  "abstention_and_draft_guard": {
+    "num_cases": 4,
+    "abstention_accuracy": 1.0,
+    "spurious_citation_suppression_rate": 1.0,
+    "details": [
+      {
+        "id": "A01",
+        "category": "rejected_draft",
+        "abstained": true,
+        "citations_suppressed": true,
+        "passed": true
+      },
+      {
+        "id": "A02",
+        "category": "out_of_scope",
+        "abstained": true,
+        "citations_suppressed": true,
+        "passed": true
+      },
+      {
+        "id": "A03",
+        "category": "out_of_scope",
+        "abstained": true,
+        "citations_suppressed": true,
+        "passed": true
+      },
+      {
+        "id": "A04",
+        "category": "in_scope_valid",
+        "abstained": false,
+        "citations_suppressed": false,
+        "passed": true
+      }
+    ]
+  }
+}

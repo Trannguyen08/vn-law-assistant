@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Clock, PlayCircle } from 'lucide-react'
 import { apiFetch } from '../api/client'
 
 export default function CreateJobPage() {
   const [searchParams] = useSearchParams()
+  const location = useLocation()
   const navigate = useNavigate()
 
-  const preselectedIds = (searchParams.get('ids') || '')
+  const navState = (location.state || {}) as { selectedIds?: number[]; defaultSource?: string }
+  const queryIds = (searchParams.get('ids') || '')
     .split(',')
     .map((s) => Number(s.trim()))
     .filter((n) => n > 0)
+  const preselectedIds =
+    Array.isArray(navState.selectedIds) && navState.selectedIds.length > 0
+      ? navState.selectedIds
+      : queryIds
 
   const [catalog, setCatalog] = useState<any[]>([])
   const [catalogQuery, setCatalogQuery] = useState('')
@@ -20,7 +26,7 @@ export default function CreateJobPage() {
   const [form, setForm] = useState({
     ten_job: '',
     loai_job: 'crawl',
-    source: 'vbpl',
+    source: navState.defaultSource || 'vbpl',
     scope_mode: preselectedIds.length > 0 ? 'selected' : 'selected',
     catalog_ids: preselectedIds,
     filter_linh_vuc: '',

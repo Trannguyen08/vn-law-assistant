@@ -5,11 +5,13 @@ from typing import Dict, List, Optional, Type
 from app.crawlers.base import BaseSource
 from app.crawlers.sources.vbpl import VbplSource
 from app.crawlers.sources.chinhphu import ChinhPhuSource
+from app.crawlers.sources.duthao import DuThaoChinhPhuSource
 
 
 _SOURCES: Dict[str, Type[BaseSource]] = {
     "vbpl": VbplSource,
     "chinhphu": ChinhPhuSource,
+    "duthao_chinhphu": DuThaoChinhPhuSource,
 }
 
 

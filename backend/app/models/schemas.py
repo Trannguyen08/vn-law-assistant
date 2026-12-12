@@ -178,10 +178,74 @@ class ExportHistoryOut(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str
+    history: List[Dict[str, str]] = Field(default_factory=list)
+    session_id: Optional[int] = None
     document_id: Optional[int] = None
     linh_vuc: Optional[str] = None
+    as_of_date: Optional[str] = None
     top_k: int = 5
     stream: bool = True
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    name: str
+    avatar_url: Optional[str] = None
+    role: str = "user"
+    created_at: Optional[datetime] = None
+    last_login_at: Optional[datetime] = None
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserOut
+
+
+class ChatSessionCreate(BaseModel):
+    title: Optional[str] = None
+
+
+class ChatSessionUpdate(BaseModel):
+    title: str
+
+
+class ChatMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    session_id: int
+    role: str
+    content: str
+    citations: List[Dict[str, Any]] = Field(default_factory=list)
+    key_badges: List[str] = Field(default_factory=list)
+    match_terms: List[str] = Field(default_factory=list)
+    mode: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class ChatSessionSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    message_count: int = 0
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class ChatSessionDetailOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    messages: List[ChatMessageOut] = Field(default_factory=list)
 
 
 class CitationOut(BaseModel):

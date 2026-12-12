@@ -195,3 +195,23 @@ def get_domains_progress(db: Session = Depends(get_db)):
         "coverage_audit": coverage_audit,
         "domains": domains_list,
     }
+
+
+@router.get("/coverage")
+def get_catalog_coverage(db: Session = Depends(get_db)):
+    """Rà soát độ phủ dữ liệu chi tiết theo từng loại văn bản (Hiến pháp, Bộ luật, Luật, Nghị định, Thông tư, Dự thảo)."""
+    from app.services.draft_lifecycle_service import get_coverage_summary
+
+    return get_coverage_summary(db)
+
+
+@router.post("/sync-drafts")
+def trigger_sync_drafts(
+    limit: int = Query(default=20, ge=1, le=80),
+    max_pages: int = Query(default=2, ge=1, le=5),
+    db: Session = Depends(get_db),
+):
+    """Đồng bộ ngay các Dự thảo VBQPPL mới nhất từ chinhphu.vn và tự động kiểm tra dự thảo đã được thông qua."""
+    from app.services.draft_lifecycle_service import sync_drafts_from_portal
+
+    return sync_drafts_from_portal(db, limit=limit, max_pages=max_pages)

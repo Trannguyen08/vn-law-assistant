@@ -36,6 +36,9 @@ def load_seed_catalog(db: Session, force: bool = False) -> Dict[str, int]:
     if force or valid_urls:
         existing_all = db.query(CatalogItem).all()
         for row in existing_all:
+            # Không xóa các văn bản dưới luật (Nghị định/Thông tư/Nghị quyết) từ seed_sublaws hoặc Auto-Discovery
+            if row.loai_van_ban in ("Nghị định", "Thông tư", "Nghị quyết"):
+                continue
             is_legacy_broken = (
                 (row.url and "vbpq-toanvan.aspx" in row.url)
                 or (not row.url and row.trang_thai in ("chua_crawl", "loi", "not_found"))

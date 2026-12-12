@@ -1,0 +1,197 @@
+{
+  "benchmark": "LegalVN 100-Concurrent Load Test",
+  "base_url": "http://127.0.0.1:8000",
+  "concurrency": 100,
+  "total_per_scenario": 100,
+  "scenarios": {
+    "scenario_a_fast_and_reads": {
+      "total_requests": 100,
+      "success_count": 100,
+      "error_count": 0,
+      "success_rate_pct": 100.0,
+      "wall_time_s": 7.51,
+      "throughput_rps": 13.31,
+      "status_codes": {
+        "200": 100
+      },
+      "ttfb_overall": {
+        "mean_ms": 2614.8,
+        "p50_ms": 1970.7,
+        "p95_ms": 7388.2,
+        "p99_ms": 7413.0,
+        "max_ms": 7416.4
+      },
+      "e2e_overall": {
+        "mean_ms": 3512.0,
+        "p50_ms": 3605.4,
+        "p95_ms": 7468.6,
+        "p99_ms": 7473.5,
+        "max_ms": 7474.2
+      },
+      "by_bucket": {
+        "public_updates": {
+          "total": 40,
+          "ok": 40,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 705.2,
+            "p50_ms": 727.1,
+            "p95_ms": 832.7,
+            "p99_ms": 838.7,
+            "max_ms": 840.4
+          },
+          "e2e": {
+            "mean_ms": 705.2,
+            "p50_ms": 727.1,
+            "p95_ms": 832.7,
+            "p99_ms": 838.7,
+            "max_ms": 840.4
+          }
+        },
+        "calculator_fast_path": {
+          "total": 30,
+          "ok": 30,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 2676.8,
+            "p50_ms": 3504.9,
+            "p95_ms": 3618.9,
+            "p99_ms": 3628.1,
+            "max_ms": 3630.5
+          },
+          "e2e": {
+            "mean_ms": 3646.3,
+            "p50_ms": 3650.1,
+            "p95_ms": 3757.2,
+            "p99_ms": 3768.7,
+            "max_ms": 3770.2
+          }
+        },
+        "cache_hit": {
+          "total": 30,
+          "ok": 30,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 5099.0,
+            "p50_ms": 3795.8,
+            "p95_ms": 7411.7,
+            "p99_ms": 7415.4,
+            "max_ms": 7416.4
+          },
+          "e2e": {
+            "mean_ms": 7120.1,
+            "p50_ms": 7443.9,
+            "p95_ms": 7473.0,
+            "p99_ms": 7474.0,
+            "max_ms": 7474.2
+          }
+        }
+      },
+      "sample_errors": []
+    },
+    "scenario_b_mixed_realistic": {
+      "total_requests": 100,
+      "success_count": 100,
+      "error_count": 0,
+      "success_rate_pct": 100.0,
+      "wall_time_s": 3.38,
+      "throughput_rps": 29.59,
+      "status_codes": {
+        "200": 100
+      },
+      "ttfb_overall": {
+        "mean_ms": 1768.2,
+        "p50_ms": 2256.6,
+        "p95_ms": 3256.6,
+        "p99_ms": 3275.3,
+        "max_ms": 3283.9
+      },
+      "e2e_overall": {
+        "mean_ms": 2144.4,
+        "p50_ms": 3066.2,
+        "p95_ms": 3335.0,
+        "p99_ms": 3350.2,
+        "max_ms": 3354.7
+      },
+      "by_bucket": {
+        "public_updates": {
+          "total": 35,
+          "ok": 35,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 248.0,
+            "p50_ms": 248.0,
+            "p95_ms": 294.0,
+            "p99_ms": 297.6,
+            "max_ms": 297.9
+          },
+          "e2e": {
+            "mean_ms": 248.0,
+            "p50_ms": 248.0,
+            "p95_ms": 294.0,
+            "p99_ms": 297.6,
+            "max_ms": 297.9
+          }
+        },
+        "cache_hit": {
+          "total": 18,
+          "ok": 18,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 2050.9,
+            "p50_ms": 2675.2,
+            "p95_ms": 3076.9,
+            "p99_ms": 3087.5,
+            "max_ms": 3090.2
+          },
+          "e2e": {
+            "mean_ms": 3050.2,
+            "p50_ms": 3090.8,
+            "p95_ms": 3201.0,
+            "p99_ms": 3210.8,
+            "max_ms": 3213.2
+          }
+        },
+        "calculator_fast_path": {
+          "total": 17,
+          "ok": 17,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 2074.2,
+            "p50_ms": 2759.0,
+            "p95_ms": 3070.2,
+            "p99_ms": 3079.1,
+            "max_ms": 3081.3
+          },
+          "e2e": {
+            "mean_ms": 3065.2,
+            "p50_ms": 3084.1,
+            "p95_ms": 3193.9,
+            "p99_ms": 3206.9,
+            "max_ms": 3210.1
+          }
+        },
+        "live_rag": {
+          "total": 30,
+          "ok": 30,
+          "errors": 0,
+          "ttfb": {
+            "mean_ms": 3198.5,
+            "p50_ms": 3202.5,
+            "p95_ms": 3275.1,
+            "p99_ms": 3281.4,
+            "max_ms": 3283.9
+          },
+          "e2e": {
+            "mean_ms": 3291.5,
+            "p50_ms": 3292.8,
+            "p95_ms": 3348.1,
+            "p99_ms": 3353.4,
+            "max_ms": 3354.7
+          }
+        }
+      },
+      "sample_errors": []
+    }
+  }
+}
