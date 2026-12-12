@@ -46,18 +46,18 @@ flowchart TD
 
 ### B. Luồng xử lý Truy vấn RAG & Trích dẫn
 ```mermaid
-flowchart LR
+flowchart TD
     U["Người dùng nhập câu hỏi / Follow-up"] --> G["PII Redaction & Prompt-Injection Guard"]
-    G --> RT["Local Query Router (5.95 ms, 97.83% Acc)"]
+    G --> RT["Local Query Router (97.83% Accuracy)"]
     RT -->|"Ngoài phạm vi"| OOS["Từ chối trung thực, không bịa"]
-    RT -->|"Ngữ cảnh nối tiếp"| RW["Local Anaphora Rewrite (< 1 ms)"]
-    RT -->|"Câu hỏi tính toán"| CALC["Fast-Path Legal Calculators (0.27 ms)"]
+    RT -->|"Câu hỏi nối tiếp"| RW["Anaphora Rewrite (< 1 ms)"]
+    RT -->|"Tra cứu luật"| RET["Hybrid Retrieval (FAISS + BM25 + Cascade LTR / Serverless SQL)"]
     RW --> RET
-    RT -->|"Tra cứu luật"| RET["Hybrid Retrieval (FAISS + BM25 + RRF + Cascade LTR / Serverless SQL)"]
-    CALC --> LLM
+    RT -->|"Tính toán pháp lý"| CALC["Fast-Path Calculators (TNCN, BHXH, Thừa kế)"]
     RET --> LLM["Gemini / Claude Streaming (hoặc Extractive Fallback)"]
-    LLM --> VER["Citation Verifier (Đối chiếu Điều/Khoản & Con số)"]
-    VER --> UI["UI Trả lời + Modal xem văn bản (PDF gốc Highlight / Bản điện tử CSDL + Ctrl+F)"]
+    CALC --> LLM
+    LLM --> VER["Citation Verifier (Kiểm chứng Điều/Khoản & Con số)"]
+    VER --> UI["Trả lời kèm Trích dẫn + Modal Highlight văn bản (PDF / CSDL)"]
 ```
 
 > **Chế độ triển khai linh hoạt:**
