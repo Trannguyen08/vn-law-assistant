@@ -261,7 +261,9 @@ def retrieve_citations_with_meta(
         }
     rcfg = get_retrieval_config()
     keywords = extract_query_keywords(question)
-    use_semantic = (rcfg.mode or "semantic").lower() == "semantic" and settings.app_env != "test"
+    mode_override = os.getenv("RETRIEVAL_MODE", "").strip().lower()
+    effective_mode = mode_override or (rcfg.mode or "semantic").lower()
+    use_semantic = effective_mode == "semantic" and settings.app_env != "test" and not settings.is_serverless
 
     if use_semantic:
         try:

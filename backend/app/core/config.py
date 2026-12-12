@@ -1,6 +1,7 @@
 """Cấu hình ứng dụng đọc từ biến môi trường và file .env."""
 
 from pathlib import Path
+import os
 from typing import List
 from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -69,7 +70,17 @@ class Settings(BaseSettings):
     config_dir: str = str(ROOT_DIR / "config")
 
     @property
+    def is_serverless(self) -> bool:
+        return (
+            os.getenv("VERCEL", "").strip() == "1"
+            or os.getenv("SERVERLESS", "").strip() == "1"
+        )
+
+    @property
     def data_path(self) -> Path:
+        default_dir = str(ROOT_DIR / "data")
+        if self.is_serverless and self.data_dir == default_dir:
+            return Path("/tmp/legalvn_data")
         p = Path(self.data_dir)
         return p if p.is_absolute() else (ROOT_DIR / p).resolve()
 
@@ -110,6 +121,10 @@ class Settings(BaseSettings):
             return raw
 
         if (self.db_engine or "").strip().lower() == "sqlite":
+            return f"sqlite:///{self.db_path.as_posix()}"
+
+        # Trên Vercel Serverless nếu chưa cấu hình DATABASE_URL ngoài (Preview ban đầu), fallback /tmp SQLite để app vẫn boot được
+        if self.is_serverless and self.postgres_host in ("localhost", "127.0.0.1"):
             return f"sqlite:///{self.db_path.as_posix()}"
 
         user = quote_plus(self.postgres_user)
@@ -162,21 +177,24 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "PRODUCTION SECURITY ERROR: Vui lòng cấu hình JWT_SECRET_KEY mạnh (>= 24 ký tự) trong .env."
             )
-        if (self.postgres_password or "").strip() in ("", "legalvn_secret"):
-            raise RuntimeError(
-                "PRODUCTION SECURITY ERROR: Không được dùng POSTGRES_PASSWORD mặc định 'legalvn_secret' ở môi trường production."
-            )
+        if not (self.database_url or "").strip():
+            if (self.postgres_password or "").strip() in ("", "legalvn_secret"):
+                raise RuntimeError(
+                    "PRODUCTION SECURITY ERROR: Không được dùng POSTGRES_PASSWORD mặc định 'legalvn_secret' ở môi trường production."
+                )
 
     def ensure_dirs(self) -> None:
         """Tạo sẵn các thư mục dữ liệu nếu chưa tồn tại."""
-        for d in (
+        dirs = [
             self.data_path,
             self.raw_dir,
             self.processed_dir,
             self.exports_dir,
             self.index_dir,
-            self.config_path,
-        ):
+        ]
+        if not self.is_serverless:
+            dirs.append(self.config_path)
+        for d in dirs:
             d.mkdir(parents=True, exist_ok=True)
 
 

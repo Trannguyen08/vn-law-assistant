@@ -245,3 +245,29 @@ def test_cascade_ltr_features_and_fast_bypass(tmp_path):
     assert reranker.cascade_hits == 1
     # Confirm 12-layer Cross-Encoder was NEVER even loaded!
     assert reranker._model is None
+
+
+def test_vercel_serverless_config_and_security(monkeypatch):
+    from app.core.config import ROOT_DIR as CFG_ROOT, Settings
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    s = Settings(
+        app_env="production",
+        admin_token="super-strong-admin-token-123456",
+        jwt_secret_key="super-strong-jwt-secret-key-987654321",
+        database_url="postgresql://user:pass@ep-demo.us-east-2.aws.neon.tech/neondb?sslmode=require",
+        data_dir=str(CFG_ROOT / "data"),
+    )
+    assert s.is_serverless is True
+    assert s.is_postgres is True
+    assert "legalvn_data" in str(s.data_path).replace("\\", "/")
+    s.validate_production_security()
+
+    # Without DATABASE_URL on Vercel preview, fallback safely to /tmp sqlite
+    s_preview = Settings(app_env="development", database_url="")
+    assert s_preview.is_serverless is True
+    assert "sqlite:///" in s_preview.effective_database_url
+    assert (ROOT_DIR / "vercel.json").exists()
+    assert (ROOT_DIR / "api" / "index.py").exists()
+    assert (ROOT_DIR / "requirements.txt").exists()

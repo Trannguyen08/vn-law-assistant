@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "cd frontend && npm ci && npm run build",
+  "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
+      "source": "/auth-api/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
+      "source": "/((?!api/|auth-api/|assets/|favicon.ico).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
