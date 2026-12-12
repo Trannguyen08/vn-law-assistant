@@ -58,6 +58,17 @@ def _get_doc_lock(doc_id: int) -> threading.Lock:
 def _invalidate_doc_caches(doc_id: int) -> None:
     with _ARTICLE_INDEX_LOCK:
         _ARTICLE_INDEX_MEM.pop(doc_id, None)
+
+
+def _doc_meta_dict(doc: Document) -> Dict[str, Any]:
+    return {
+        "id": doc.id,
+        "ten": doc.ten,
+        "so_hieu": doc.so_hieu,
+        "loai_van_ban": doc.loai_van_ban,
+        "co_quan_ban_hanh": doc.co_quan_ban_hanh,
+        "url": doc.url,
+    }
     try:
         idx_p = _article_index_path(doc_id)
         if idx_p.exists():
@@ -1177,10 +1188,15 @@ def analyze_and_highlight_official_pdf(
     - PDF scan dấu đỏ: đọc từ `article_index.json` (0ms nếu đã cache); nếu chưa cache, chỉ định vị nhanh Điều chính trong ngân sách tối đa 3.5s, các Điều phụ chạy nền!
     """
     if pymupdf is None:
-        return {"found": False, "highlights": [], "reason": "PDF viewer unavailable in lightweight serverless bundle."}
+        return {
+            "found": False,
+            "document": _doc_meta_dict(doc),
+            "highlights": [],
+            "reason": "PDF viewer unavailable in lightweight serverless bundle.",
+        }
     meta = resolve_and_cache_official_pdf(db, doc)
     if not meta:
-        return {"found": False}
+        return {"found": False, "document": _doc_meta_dict(doc), "highlights": []}
 
     pdf_path = Path(meta["local_path"])
     wanted_articles = [a.strip() for a in (articles or []) if a and a.strip()][:10]
@@ -1360,12 +1376,44 @@ def search_official_pdf_text(
     - PDF scan: tìm trên `legal_nodes` (tiếng Việt có dấu chuẩn) và ánh xạ ngay sang số trang từ `article_index` / tỷ lệ Điều.
     """
     q = (query or "").strip()
-    if not q or pymupdf is None:
+    if not q:
         return {"query": q, "matches": []}
 
-    meta = resolve_and_cache_official_pdf(db, doc)
-    if not meta:
-        return {"query": q, "matches": []}
+    meta = resolve_and_cache_official_pdf(db, doc) if pymupdf is not None else None
+    if pymupdf is None or not meta:
+        from app.services.rag_service import build_paginated_official_document
+
+        elec = build_paginated_official_document(db, doc_id=doc.id)
+        if not elec:
+            return {"query": q, "matches": []}
+        q_low = q.lower()
+        matches_fb: List[Dict[str, Any]] = []
+        for page in elec.get("pages") or []:
+            pno = int(page.get("page_number") or 1)
+            for blk in page.get("blocks") or []:
+                heading = blk.get("heading") or ""
+                body = blk.get("text") or ""
+                full = f"{heading} {body}".strip()
+                full_low = full.lower()
+                if q_low not in full_low:
+                    continue
+                pos = full_low.find(q_low)
+                snippet = re.sub(r"\s+", " ", full[max(0, pos - 40): pos + len(q) + 140]).strip()
+                art_so = blk.get("so_thu_tu") if blk.get("level") == "dieu" else ""
+                if not art_so:
+                    m_art = re.match(r"^điều\s+(\d+[a-z]?)\b", full_low)
+                    if m_art:
+                        art_so = m_art.group(1)
+                matches_fb.append({
+                    "page_number": pno,
+                    "article_so": str(art_so or ""),
+                    "count": full_low.count(q_low),
+                    "y0": 0.1,
+                    "snippet": snippet,
+                })
+                if len(matches_fb) >= limit:
+                    return {"query": q, "is_scanned": False, "matches": matches_fb}
+        return {"query": q, "is_scanned": False, "matches": matches_fb}
 
     matches: List[Dict[str, Any]] = []
     if not meta.get("is_scanned"):

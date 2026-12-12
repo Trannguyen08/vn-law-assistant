@@ -539,7 +539,12 @@ def build_paginated_official_document(
             matched_in_block: List[str] = []
 
             combined_low = f"{blk['heading']} {blk['text']}".lower()
-            if blk["level"] == "dieu" and (blk["so_thu_tu"] or "").lower() in wanted_articles:
+            block_article_so = blk["so_thu_tu"] if blk["level"] == "dieu" else ""
+            if blk["level"] == "para" and not block_article_so:
+                m_para_art = re.match(r"^điều\s+(\d+[a-z]?)\b", combined_low.strip())
+                if m_para_art:
+                    block_article_so = m_para_art.group(1)
+            if block_article_so and block_article_so.lower() in wanted_articles:
                 is_primary = True
                 is_highlighted = True
 
@@ -548,7 +553,7 @@ def build_paginated_official_document(
                     matched_in_block.append(term)
 
             # Nếu không chỉ định Điều cụ thể hoặc block có độ khớp từ khóa cao (>= 2 từ khóa) thì cũng highlight
-            if not is_highlighted and blk["level"] == "dieu" and len(matched_in_block) >= 2:
+            if not is_highlighted and blk["level"] in ("dieu", "para") and len(matched_in_block) >= 2:
                 is_highlighted = True
 
             blk["block_id"] = f"p{pno}_b{b_idx}"
@@ -562,8 +567,8 @@ def build_paginated_official_document(
                     "id": f"hl_{pno}_{b_idx}",
                     "page_number": pno,
                     "block_id": blk["block_id"],
-                    "article_so": blk["so_thu_tu"],
-                    "heading": blk["heading"],
+                    "article_so": block_article_so or blk["so_thu_tu"],
+                    "heading": blk["heading"] or (f"Điều {block_article_so}" if block_article_so else f"Đoạn {blk['so_thu_tu']}"),
                     "excerpt": excerpt_source[:180] + ("..." if len(excerpt_source) > 180 else ""),
                     "is_primary": is_primary,
                     "matched_terms": matched_in_block[:5],

@@ -81,6 +81,238 @@ interface HighlightItem {
   is_primary: boolean
 }
 
+interface ElectronicBlock {
+  block_id?: string
+  level: 'phan' | 'chuong' | 'muc' | 'dieu' | 'para' | string
+  so_thu_tu: string
+  heading: string
+  text: string
+  is_highlighted?: boolean
+  is_primary?: boolean
+  matched_terms?: string[]
+}
+
+interface ElectronicPage {
+  page_number: number
+  blocks: ElectronicBlock[]
+}
+
+interface ElectronicDocData {
+  document: DocMeta & {
+    ngay_ban_hanh?: string
+    ngay_hieu_luc?: string
+    nam?: number
+    tinh_trang_hieu_luc?: string
+    linh_vuc?: string
+    nguon?: string
+    total_articles?: number
+  }
+  total_pages: number
+  match_terms?: string[]
+  highlights: HighlightItem[]
+  pages: ElectronicPage[]
+}
+
+const ELECTRONIC_DOC_CACHE = new Map<string, ElectronicDocData>()
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function renderHighlightedText(text: string, terms: string[]) {
+  if (!text) return null
+  const cleanTerms = Array.from(
+    new Set(
+      terms
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2),
+    ),
+  )
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 8)
+
+  if (cleanTerms.length === 0) return text
+
+  const pattern = new RegExp(`(${cleanTerms.map(escapeRegex).join('|')})`, 'gi')
+  const parts = text.split(pattern)
+  const lowerSet = new Set(cleanTerms.map((t) => t.toLowerCase()))
+
+  return parts.map((part, i) =>
+    lowerSet.has(part.toLowerCase()) ? (
+      <mark key={i} className="bg-amber-200/90 text-slate-900 rounded px-0.5 font-medium">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  )
+}
+
+function ElectronicDocPage({
+  page,
+  totalPages,
+  documentMeta,
+  activeFindQuery,
+  isHighlightedPage,
+  readyToObserve,
+  onBecomeVisible,
+  registerRef,
+}: {
+  page: ElectronicPage
+  totalPages: number
+  documentMeta: ElectronicDocData['document']
+  activeFindQuery: string
+  isHighlightedPage: boolean
+  readyToObserve: boolean
+  onBecomeVisible: (pno: number) => void
+  registerRef: (pno: number, el: HTMLDivElement | null) => void
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || !readyToObserve) return
+
+    const activeObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onBecomeVisible(page.page_number)
+        }
+      },
+      { threshold: 0.3 },
+    )
+    activeObserver.observe(el)
+    return () => activeObserver.disconnect()
+  }, [page.page_number, readyToObserve, onBecomeVisible])
+
+  return (
+    <div
+      ref={(el) => {
+        containerRef.current = el
+        registerRef(page.page_number, el)
+      }}
+      className={`mx-auto w-full max-w-[860px] bg-white rounded-lg shadow-md border overflow-hidden transition ${
+        isHighlightedPage ? 'border-amber-400 ring-2 ring-amber-300/60' : 'border-slate-300'
+      }`}
+    >
+      <div
+        className={`px-4 py-1.5 text-xs font-semibold flex items-center justify-between border-b ${
+          isHighlightedPage
+            ? 'bg-amber-50 text-slate-900 border-amber-200'
+            : 'bg-slate-50 text-slate-600 border-slate-200'
+        }`}
+      >
+        <span>
+          Trang {page.page_number} / {totalPages}
+        </span>
+        {isHighlightedPage && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700">
+            <Highlighter className="w-3.5 h-3.5 text-amber-500" />
+            Có đoạn trích dẫn
+          </span>
+        )}
+      </div>
+
+      <div className="px-6 py-7 sm:px-10 sm:py-9 text-slate-800 text-[14.5px] leading-relaxed space-y-4">
+        {page.page_number === 1 && (
+          <div className="border-b border-slate-200 pb-5 mb-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-center text-xs sm:text-[13px] mb-5">
+              <div>
+                <div className="font-bold uppercase text-slate-900">
+                  {documentMeta.co_quan_ban_hanh || 'CƠ QUAN BAN HÀNH'}
+                </div>
+                <div className="w-24 h-0.5 bg-slate-400 mx-auto my-1.5" />
+                {documentMeta.so_hieu && (
+                  <div className="text-slate-700 font-medium">Số: {documentMeta.so_hieu}</div>
+                )}
+              </div>
+              <div>
+                <div className="font-bold uppercase text-slate-900">
+                  CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+                </div>
+                <div className="font-semibold text-slate-800 mt-0.5">
+                  Độc lập - Tự do - Hạnh phúc
+                </div>
+                <div className="w-36 h-0.5 bg-slate-400 mx-auto my-1.5" />
+                {(documentMeta.ngay_ban_hanh || documentMeta.ngay_hieu_luc) && (
+                  <div className="text-[11.5px] text-slate-600 italic mt-1">
+                    {documentMeta.ngay_ban_hanh ? `Ban hành: ${documentMeta.ngay_ban_hanh}` : ''}
+                    {documentMeta.ngay_ban_hanh && documentMeta.ngay_hieu_luc ? ' • ' : ''}
+                    {documentMeta.ngay_hieu_luc ? `Hiệu lực: ${documentMeta.ngay_hieu_luc}` : ''}
+                  </div>
+                )}
+              </div>
+            </div>
+            <h4 className="text-center font-bold text-base sm:text-lg text-slate-900 uppercase leading-snug">
+              {documentMeta.ten}
+            </h4>
+          </div>
+        )}
+
+        {page.blocks.map((blk, idx) => {
+          const inlineTerms = [
+            ...(blk.matched_terms || []),
+            ...(activeFindQuery.trim() ? [activeFindQuery.trim()] : []),
+          ]
+          if (blk.level === 'phan' || blk.level === 'chuong') {
+            return (
+              <div key={blk.block_id || idx} className="pt-3 pb-1 text-center">
+                <div className="font-bold uppercase text-slate-900 text-[15px]">
+                  {renderHighlightedText(blk.heading, inlineTerms)}
+                </div>
+              </div>
+            )
+          }
+          if (blk.level === 'muc') {
+            return (
+              <div key={blk.block_id || idx} className="pt-2">
+                <div className="font-bold text-slate-900 text-[14.5px]">
+                  {renderHighlightedText(blk.heading, inlineTerms)}
+                </div>
+              </div>
+            )
+          }
+          if (blk.level === 'dieu') {
+            return (
+              <div
+                key={blk.block_id || idx}
+                className={
+                  blk.is_highlighted
+                    ? 'bg-amber-50 border-l-4 border-l-red-700 border border-amber-300 rounded-r-lg p-3.5 shadow-sm'
+                    : 'py-1'
+                }
+              >
+                {blk.heading && (
+                  <div className="font-bold text-slate-900 mb-1.5">
+                    {renderHighlightedText(blk.heading, inlineTerms)}
+                  </div>
+                )}
+                {blk.text && (
+                  <div className="whitespace-pre-line text-slate-800">
+                    {renderHighlightedText(blk.text, inlineTerms)}
+                  </div>
+                )}
+              </div>
+            )
+          }
+          return (
+            <div
+              key={blk.block_id || idx}
+              className={
+                blk.is_highlighted
+                  ? 'bg-amber-50 border-l-4 border-l-red-700 border border-amber-300 rounded-r-lg p-3.5 whitespace-pre-line'
+                  : 'whitespace-pre-line text-slate-800'
+              }
+            >
+              {renderHighlightedText(blk.text || blk.heading, inlineTerms)}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 interface DocMeta {
   id: number
   ten: string
@@ -256,6 +488,7 @@ export default function LegalDocumentViewerModal({
 
   const [docMeta, setDocMeta] = useState<DocMeta | null>(syncInit?.document || null)
   const [pdfInfo, setPdfInfo] = useState<OfficialPdfInfo | null>(syncInit)
+  const [electronicDoc, setElectronicDoc] = useState<ElectronicDocData | null>(null)
   const [loading, setLoading] = useState(!syncInit)
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(initTarget?.id || null)
   const [visiblePage, setVisiblePage] = useState(initTarget?.page_number || 1)
@@ -285,13 +518,38 @@ export default function LegalDocumentViewerModal({
     return params.toString()
   }, [articles.join(',')])
 
+  const pagesParamsStr = useMemo(() => {
+    const params = new URLSearchParams()
+    const cleanArts = Array.from(new Set(articles.map((a) => a.trim()).filter(Boolean)))
+    if (cleanArts.length > 0) params.set('articles', cleanArts.join(','))
+    const cleanQ = (query || '').trim()
+    if (cleanQ) params.set('q', cleanQ)
+    return params.toString()
+  }, [articles.join(','), query])
+
   useEffect(() => {
     let cancelled = false
-    const cached = getCachedOfficialPdfInfoSync(documentId, articles)
-    if (cached) {
-      if (cached.document) setDocMeta(cached.document)
-      setPdfInfo(cached)
-      const hits = cached.highlights || []
+
+    const loadElectronicFallback = async (): Promise<ElectronicDocData | null> => {
+      const cacheKey = `${documentId}:${pagesParamsStr}`
+      const mem = ELECTRONIC_DOC_CACHE.get(cacheKey)
+      if (mem) return mem
+      try {
+        const res = await fetch(`/api/chat/document/${documentId}/pages?${pagesParamsStr}`)
+        if (!res.ok) return null
+        const data: ElectronicDocData = await res.json()
+        ELECTRONIC_DOC_CACHE.set(cacheKey, data)
+        if (ELECTRONIC_DOC_CACHE.size > 30) {
+          const oldest = ELECTRONIC_DOC_CACHE.keys().next().value
+          if (oldest) ELECTRONIC_DOC_CACHE.delete(oldest)
+        }
+        return data
+      } catch {
+        return null
+      }
+    }
+
+    const applyHighlightsTarget = (hits: HighlightItem[]) => {
       if (hits.length > 0) {
         const target =
           (initialArticle &&
@@ -300,8 +558,17 @@ export default function LegalDocumentViewerModal({
         setActiveHighlightId(target.id)
         setVisiblePage(target.page_number)
       } else {
+        setActiveHighlightId(null)
         setVisiblePage(1)
       }
+    }
+
+    const cached = getCachedOfficialPdfInfoSync(documentId, articles)
+    if (cached && cached.found) {
+      if (cached.document) setDocMeta(cached.document)
+      setPdfInfo(cached)
+      setElectronicDoc(null)
+      applyHighlightsTarget(cached.highlights || [])
       setLoading(false)
       setInitialJumpDone(false)
       return () => {
@@ -309,29 +576,35 @@ export default function LegalDocumentViewerModal({
       }
     }
 
+    setElectronicDoc(null)
     setLoading(true)
     setInitialJumpDone(false)
 
     // Dùng cache prefetch (nếu đang tải nền lúc AI trả lời -> dùng chung promise, không gọi lại!)
     prefetchOfficialPdfInfo(documentId, articles)
-      .then((info: OfficialPdfInfo) => {
+      .then(async (info: OfficialPdfInfo) => {
         if (cancelled) return
         if (info.document) setDocMeta(info.document)
         setPdfInfo(info)
-        const hits = info.highlights || []
-        if (hits.length > 0) {
-          const target =
-            (initialArticle &&
-              hits.find((h) => (h.article_so || '').toLowerCase() === initialArticle.toLowerCase())) ||
-            hits[0]
-          setActiveHighlightId(target.id)
-          setVisiblePage(target.page_number)
-        } else {
-          setVisiblePage(1)
+        if (info.found) {
+          applyHighlightsTarget(info.highlights || [])
+          return
         }
+        // Fallback sang Bản điện tử CSDL khi môi trường (vd. Vercel Serverless) không có PDF chính gốc cục bộ
+        const elec = await loadElectronicFallback()
+        if (cancelled || !elec) return
+        setElectronicDoc(elec)
+        if (elec.document) setDocMeta(elec.document)
+        applyHighlightsTarget(elec.highlights || [])
       })
-      .catch(() => {
-        if (!cancelled) setPdfInfo({ found: false })
+      .catch(async () => {
+        if (cancelled) return
+        setPdfInfo({ found: false })
+        const elec = await loadElectronicFallback()
+        if (cancelled || !elec) return
+        setElectronicDoc(elec)
+        if (elec.document) setDocMeta(elec.document)
+        applyHighlightsTarget(elec.highlights || [])
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -339,13 +612,48 @@ export default function LegalDocumentViewerModal({
     return () => {
       cancelled = true
     }
-  }, [documentId, queryParamsStr, initialArticle])
+  }, [documentId, queryParamsStr, pagesParamsStr, initialArticle])
 
   const handleCtrlFSearch = async (e: React.FormEvent) => {
     e.preventDefault()
     const q = findQuery.trim()
     if (!q) {
       setFindResults(null)
+      return
+    }
+    if (!pdfInfo?.found && electronicDoc) {
+      const qLow = q.toLowerCase()
+      const matches: { page_number: number; count: number; snippet: string; article_so?: string }[] = []
+      for (const p of electronicDoc.pages) {
+        for (const blk of p.blocks) {
+          const full = `${blk.heading || ''} ${blk.text || ''}`.trim()
+          const fullLow = full.toLowerCase()
+          const pos = fullLow.indexOf(qLow)
+          if (pos === -1) continue
+          let count = 0
+          let idx = pos
+          while (idx !== -1) {
+            count += 1
+            idx = fullLow.indexOf(qLow, idx + qLow.length)
+          }
+          const snippet = full
+            .slice(Math.max(0, pos - 40), pos + q.length + 140)
+            .replace(/\s+/g, ' ')
+            .trim()
+          matches.push({
+            page_number: p.page_number,
+            count,
+            snippet,
+            article_so: blk.level === 'dieu' ? blk.so_thu_tu : undefined,
+          })
+          if (matches.length >= 20) break
+        }
+        if (matches.length >= 20) break
+      }
+      setFindResults(matches)
+      if (matches.length > 0) {
+        scrollToPage(matches[0].page_number)
+      }
       return
     }
     setFindLoading(true)
@@ -392,13 +700,24 @@ export default function LegalDocumentViewerModal({
     return () => clearTimeout(timer)
   }, [pdfInfo?.has_estimated, documentId, queryParamsStr, initialArticle])
 
+  const isElectronicMode = Boolean(!pdfInfo?.found && electronicDoc)
+  const hasElectronicPages = Boolean(
+    isElectronicMode && electronicDoc && electronicDoc.pages.some((p) => p.blocks.length > 0),
+  )
+  const highlights = isElectronicMode ? electronicDoc?.highlights || [] : pdfInfo?.highlights || []
+  const highlightedPageSet = useMemo(() => new Set(highlights.map((h) => h.page_number)), [highlights])
+  const totalPages = isElectronicMode ? electronicDoc?.total_pages || 0 : pdfInfo?.total_pages || 0
+  const pageNumbers = useMemo(
+    () => Array.from({ length: totalPages }, (_, i) => i + 1),
+    [totalPages],
+  )
+
   // Tự động cuộn thẳng tới trang chứa Điều trích dẫn đầu tiên sau khi mount danh sách trang
   useEffect(() => {
-    if (!loading && pdfInfo?.found && !initialJumpDone) {
-      const hits = pdfInfo.highlights || []
+    if (!loading && (pdfInfo?.found || hasElectronicPages) && !initialJumpDone) {
       const targetPage =
-        (activeHighlightId && hits.find((h) => h.id === activeHighlightId)?.page_number) ||
-        hits[0]?.page_number ||
+        (activeHighlightId && highlights.find((h) => h.id === activeHighlightId)?.page_number) ||
+        highlights[0]?.page_number ||
         1
       if (targetPage > 1) {
         setTimeout(() => {
@@ -407,7 +726,7 @@ export default function LegalDocumentViewerModal({
       }
       setInitialJumpDone(true)
     }
-  }, [loading, pdfInfo, activeHighlightId, initialJumpDone])
+  }, [loading, pdfInfo, hasElectronicPages, highlights, activeHighlightId, initialJumpDone])
 
   // Đóng modal bằng Escape & hỗ trợ phím tắt Ctrl+F nhảy thẳng vào ô tìm kiếm trong văn bản
   useEffect(() => {
@@ -422,14 +741,6 @@ export default function LegalDocumentViewerModal({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-
-  const highlights = pdfInfo?.highlights || []
-  const highlightedPageSet = useMemo(() => new Set(highlights.map((h) => h.page_number)), [highlights])
-  const totalPages = pdfInfo?.total_pages || 0
-  const pageNumbers = useMemo(
-    () => Array.from({ length: totalPages }, (_, i) => i + 1),
-    [totalPages],
-  )
 
   const scrollToPage = (pageNum: number, highlightId?: string) => {
     if (highlightId) setActiveHighlightId(highlightId)
@@ -597,7 +908,9 @@ export default function LegalDocumentViewerModal({
                 </div>
               ) : highlights.length === 0 ? (
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-                  Văn bản này được mở ở chế độ xem toàn bộ file PDF chính gốc. Bạn có thể cuộn dọc trực tiếp ở khung bên phải để đọc từng trang.
+                  {isElectronicMode
+                    ? 'Văn bản này được hiển thị dưới dạng bản điện tử đầy đủ từ CSDL pháp luật. Bạn có thể cuộn dọc ở khung bên phải hoặc dùng ô tìm kiếm (Ctrl+F) ở trên.'
+                    : 'Văn bản này được mở ở chế độ xem toàn bộ file PDF chính gốc. Bạn có thể cuộn dọc trực tiếp ở khung bên phải để đọc từng trang.'}
                 </div>
               ) : (
                 highlights.map((h) => {
@@ -618,9 +931,11 @@ export default function LegalDocumentViewerModal({
                           <FileText className="w-3 h-3" />
                           Trang {h.page_number}
                         </span>
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-200 text-slate-900">
-                          Điều {h.article_so}
-                        </span>
+                        {h.article_so && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-200 text-slate-900">
+                            Điều {h.article_so}
+                          </span>
+                        )}
                       </div>
                       <div className="font-bold text-[13.5px] text-slate-900 leading-snug">
                         {h.heading}
@@ -642,9 +957,42 @@ export default function LegalDocumentViewerModal({
             {loading ? (
               <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-600">
                 <Loader2 className="w-8 h-8 animate-spin text-blue-700" />
-                <p className="text-sm font-medium">Đang tải file PDF chính gốc & đánh dấu đoạn trích dẫn...</p>
+                <p className="text-sm font-medium">Đang tải văn bản pháp luật & đánh dấu đoạn trích dẫn...</p>
               </div>
-            ) : !pdfInfo?.found || totalPages === 0 ? (
+            ) : pdfInfo?.found && totalPages > 0 ? (
+              pageNumbers.map((pno) => (
+                <LazyPdfPage
+                  key={pno}
+                  pageNumber={pno}
+                  totalPages={totalPages}
+                  documentId={documentId}
+                  queryParamsStr={pageImgParamsStr}
+                  isHighlightedPage={highlightedPageSet.has(pno)}
+                  forceLoad={Math.abs(pno - visiblePage) <= 1 || highlightedPageSet.has(pno)}
+                  readyToObserve={initialJumpDone}
+                  onBecomeVisible={setVisiblePage}
+                  registerRef={(num, el) => {
+                    pageRefs.current[num] = el
+                  }}
+                />
+              ))
+            ) : hasElectronicPages && electronicDoc ? (
+              electronicDoc.pages.map((p) => (
+                <ElectronicDocPage
+                  key={p.page_number}
+                  page={p}
+                  totalPages={electronicDoc.total_pages}
+                  documentMeta={electronicDoc.document}
+                  activeFindQuery={findQuery}
+                  isHighlightedPage={highlightedPageSet.has(p.page_number)}
+                  readyToObserve={initialJumpDone}
+                  onBecomeVisible={setVisiblePage}
+                  registerRef={(num, el) => {
+                    pageRefs.current[num] = el
+                  }}
+                />
+              ))
+            ) : (
               <div className="max-w-lg mx-auto my-auto bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm">
                 <FileText className="w-10 h-10 text-red-700 mx-auto mb-3" />
                 <h4 className="text-base font-bold text-slate-900">
@@ -674,23 +1022,6 @@ export default function LegalDocumentViewerModal({
                   )}
                 </div>
               </div>
-            ) : (
-              pageNumbers.map((pno) => (
-                <LazyPdfPage
-                  key={pno}
-                  pageNumber={pno}
-                  totalPages={totalPages}
-                  documentId={documentId}
-                  queryParamsStr={pageImgParamsStr}
-                  isHighlightedPage={highlightedPageSet.has(pno)}
-                  forceLoad={Math.abs(pno - visiblePage) <= 1 || highlightedPageSet.has(pno)}
-                  readyToObserve={initialJumpDone}
-                  onBecomeVisible={setVisiblePage}
-                  registerRef={(num, el) => {
-                    pageRefs.current[num] = el
-                  }}
-                />
-              ))
             )}
           </div>
         </div>

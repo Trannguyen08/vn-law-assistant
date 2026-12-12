@@ -313,3 +313,92 @@ def test_serverless_sql_search_no_full_rebuild(monkeypatch, tmp_path):
         assert hits[0]["so_hieu"] == "45/2019/QH14"
     finally:
         db.close()
+
+
+def test_electronic_document_viewer_fallback_without_pymupdf(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.database import Base, get_db
+    from app.main import app
+    from app.models.db_models import Document, LegalNode
+    from app.services import official_pdf_service
+
+    eng = create_engine(f"sqlite:///{(tmp_path / 'viewer.db').as_posix()}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=eng)
+    Sess = sessionmaker(bind=eng)
+    db = Sess()
+    try:
+        doc_nodes = Document(
+            so_hieu="45/2019/QH14",
+            ten="Bộ luật Lao động 2019",
+            loai_van_ban="Bộ luật",
+            linh_vuc="Lao động",
+            nguon="vbpl",
+            url="https://vbpl.vn/blld-2019",
+            total_articles=1,
+        )
+        doc_text = Document(
+            so_hieu="16/2026/QH16",
+            ten="Luật Hòa giải ở cơ sở",
+            loai_van_ban="Luật",
+            linh_vuc="Hành chính",
+            nguon="vbpl",
+            url="https://vbpl.vn/hg-2026",
+            clean_text="Điều 1. Phạm vi điều chỉnh\nLuật này quy định nguyên tắc hòa giải ở cơ sở.",
+            total_articles=0,
+        )
+        db.add_all([doc_nodes, doc_text])
+        db.flush()
+        db.add(
+            LegalNode(
+                document_id=doc_nodes.id,
+                level="dieu",
+                so_thu_tu="25",
+                tieu_de="Thời gian thử việc",
+                noi_dung="Thời gian thử việc không quá 60 ngày đối với trình độ cao đẳng trở lên.",
+                thu_tu=1,
+            )
+        )
+        db.commit()
+
+        def _override_get_db():
+            s = Sess()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db] = _override_get_db
+        monkeypatch.setattr(official_pdf_service, "pymupdf", None)
+
+        with TestClient(app) as client:
+            r_info = client.get(f"/api/chat/document/{doc_nodes.id}/official-pdf-info?articles=25")
+            assert r_info.status_code == 200
+            info = r_info.json()
+            assert info["found"] is False
+            assert info["document"]["ten"] == "Bộ luật Lao động 2019"
+            assert info["document"]["so_hieu"] == "45/2019/QH14"
+
+            r_pages = client.get(f"/api/chat/document/{doc_nodes.id}/pages?articles=25")
+            assert r_pages.status_code == 200
+            pages = r_pages.json()
+            assert pages["total_pages"] >= 1
+            assert any(h["article_so"] == "25" for h in pages["highlights"])
+            assert pages["pages"][0]["blocks"][0]["is_highlighted"] is True
+
+            r_text_pages = client.get(f"/api/chat/document/{doc_text.id}/pages?articles=1")
+            assert r_text_pages.status_code == 200
+            tpages = r_text_pages.json()
+            assert tpages["total_pages"] >= 1
+            assert len(tpages["pages"][0]["blocks"]) >= 1
+            assert any(h["article_so"] == "1" for h in tpages["highlights"])
+
+            r_search = client.get(f"/api/chat/document/{doc_nodes.id}/search?q=thử+việc")
+            assert r_search.status_code == 200
+            matches = r_search.json()["matches"]
+            assert len(matches) >= 1
+            assert matches[0]["article_so"] == "25"
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        db.close()
