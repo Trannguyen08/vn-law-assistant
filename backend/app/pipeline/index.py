@@ -238,6 +238,97 @@ class LegalSearchIndex:
             return
         self.rebuild(db)
 
+    def _search_serverless_sql(
+        self,
+        db: Session,
+        query: str,
+        top_k: int = 5,
+        document_id: Optional[int] = None,
+        linh_vuc: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Tìm nhanh trên Serverless (< 3MB RAM): tiền lọc bằng SQL rồi chấm điểm BM25 trên <= 160 chunk ứng viên."""
+        from sqlalchemy import or_
+
+        q_tokens = _tokenize_vi(query)
+        q_unigrams = sorted({t for t in q_tokens if "_" not in t}, key=len, reverse=True)[:6]
+        q_bigrams = {t for t in q_tokens if "_" in t}
+
+        stmt = (
+            db.query(
+                Chunk.id,
+                Chunk.document_id,
+                Chunk.citation,
+                Chunk.content,
+                Document.ten,
+                Document.so_hieu,
+                Document.linh_vuc,
+                Document.url,
+            )
+            .join(Document, Chunk.document_id == Document.id)
+        )
+        if document_id is not None:
+            stmt = stmt.filter(Chunk.document_id == document_id)
+        if linh_vuc:
+            stmt = stmt.filter(Document.linh_vuc.ilike(linh_vuc))
+
+        kw_filters = []
+        for term in q_unigrams[:5]:
+            kw_filters.append(Chunk.content.ilike(f"%{term}%"))
+            kw_filters.append(Chunk.citation.ilike(f"%{term}%"))
+            kw_filters.append(Document.ten.ilike(f"%{term}%"))
+        sh_m = re.search(r"\b(\d{1,4}/\d{4}(?:/[A-ZĐ0-9-]+)?)\b", query or "", re.IGNORECASE)
+        if sh_m:
+            kw_filters.append(Document.so_hieu.ilike(f"%{sh_m.group(1)}%"))
+        dieu_m = re.search(r"\bđiều\s+(\d+[a-z]?)\b", query or "", re.IGNORECASE)
+        if dieu_m:
+            kw_filters.append(Chunk.citation.ilike(f"Điều {dieu_m.group(1)}%"))
+        if kw_filters:
+            stmt = stmt.filter(or_(*kw_filters))
+
+        rows = stmt.limit(160).all()
+        if not rows:
+            return []
+
+        # Pre-filter đã lọc bằng từ khóa nên không dùng IDF trừ điểm (vì df > N/2 sẽ cho IDF âm!);
+        # thay vào đó chấm trực tiếp mật độ unigram + bigram + khớp Điều / Số hiệu.
+        unigram_set = set(q_unigrams)
+        all_unigrams = {t for t in q_tokens if "_" not in t} or unigram_set
+        scored: List[tuple[float, Dict[str, Any]]] = []
+        for cid, doc_id, citation, content, doc_ten, so_hieu, l_vuc, url in rows:
+            searchable = f"{doc_ten} {so_hieu or ''} {l_vuc or ''} {citation} {content}"
+            doc_toks = set(_tokenize_vi(searchable))
+            cit_toks = set(_tokenize_vi(f"{doc_ten} {so_hieu or ''} {citation}"))
+
+            u_hits = len(all_unigrams & doc_toks)
+            b_hits = len(q_bigrams & doc_toks)
+            cit_hits = len(all_unigrams & cit_toks)
+
+            score = (u_hits * 1.5) + (b_hits * 3.0) + (cit_hits * 1.2)
+            if sh_m and so_hieu and sh_m.group(1).lower() in str(so_hieu).lower():
+                score += 10.0
+            if dieu_m and citation and f"điều {dieu_m.group(1).lower()}" in str(citation).lower():
+                score += 8.0
+
+            if score > 0.0:
+                scored.append(
+                    (
+                        score,
+                        {
+                            "chunk_id": cid,
+                            "document_id": doc_id,
+                            "document_name": doc_ten,
+                            "so_hieu": so_hieu,
+                            "linh_vuc": l_vuc,
+                            "citation": citation,
+                            "url": url,
+                            "content": content,
+                        },
+                    )
+                )
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [{**it, "score": round(float(sc), 4)} for sc, it in scored[:top_k]]
+
     def search(
         self,
         db: Session,
@@ -247,6 +338,15 @@ class LegalSearchIndex:
         linh_vuc: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Tìm top-K chunk liên quan nhất theo BM25 (+ dense cosine nếu bật)."""
+        if settings.is_serverless:
+            return self._search_serverless_sql(
+                db,
+                query,
+                top_k=top_k,
+                document_id=document_id,
+                linh_vuc=linh_vuc,
+            )
+
         self.ensure_loaded(db)
         if not self._chunks or self._bm25 is None:
             return []
