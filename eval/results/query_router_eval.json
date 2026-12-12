@@ -1,0 +1,18 @@
+{
+  "model_path": "C:\\vn-law-assistant\\data\\models\\query_router.joblib",
+  "model_size_kb": 216.6,
+  "total_samples": 687,
+  "train_samples": 549,
+  "test_samples": 138,
+  "accuracy": 0.9783,
+  "macro_f1": 0.9746,
+  "weighted_f1": 0.9778,
+  "train_seconds": 0.159,
+  "p50_inference_ms": 5.952,
+  "p95_inference_ms": 7.194,
+  "per_class_f1": {
+    "direct_search": 0.9827,
+    "needs_rewrite": 1.0,
+    "out_of_scope": 0.9412
+  }
+}

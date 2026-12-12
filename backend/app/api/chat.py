@@ -2,6 +2,9 @@
 
 from datetime import datetime, timezone
 import json
+import os
+import queue
+import threading
 import time
 from typing import Any, Dict, Generator, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -41,6 +44,42 @@ from app.services.rag_service import (
 )
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
+
+# Hàng đợi nền ghi QueryAuditLog bất đồng bộ (không block SSE stream hay giữ khóa ghi SQLite trên hot-path)
+_AUDIT_QUEUE: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=2000)
+_AUDIT_WORKER_STARTED = False
+_AUDIT_LOCK = threading.Lock()
+
+
+def _audit_worker_loop() -> None:
+    from app.core.database import SessionLocal
+
+    while True:
+        item = _AUDIT_QUEUE.get()
+        db_bg = SessionLocal()
+        try:
+            db_bg.add(QueryAuditLog(**item))
+            db_bg.commit()
+        except Exception:
+            db_bg.rollback()
+        finally:
+            db_bg.close()
+            _AUDIT_QUEUE.task_done()
+
+
+def _enqueue_audit_log(**kwargs: Any) -> None:
+    global _AUDIT_WORKER_STARTED
+    if settings.app_env == "test":
+        return
+    if not _AUDIT_WORKER_STARTED:
+        with _AUDIT_LOCK:
+            if not _AUDIT_WORKER_STARTED:
+                threading.Thread(target=_audit_worker_loop, name="audit-log-writer", daemon=True).start()
+                _AUDIT_WORKER_STARTED = True
+    try:
+        _AUDIT_QUEUE.put_nowait(kwargs)
+    except queue.Full:
+        pass
 
 SAMPLE_QUESTIONS = [
     "Thời gian thử việc tối đa theo Bộ luật Lao động 2019 là bao lâu?",
@@ -323,7 +362,7 @@ def ask_legal_question(
     ip_h = hash_ip(client_ip)
 
     # 1. Rate Limiting & Quota (Plan 4)
-    if settings.app_env != "test":
+    if settings.app_env != "test" and os.getenv("DISABLE_RATE_LIMIT", "0") != "1":
         allowed, retry_after, limit_msg = chat_rate_limiter.check_and_consume(
             user_id=current_user.id if current_user else None,
             client_ip=client_ip,
@@ -461,21 +500,19 @@ def ask_legal_question(
                                 )
                             )
                             active_session.updated_at = datetime.now(timezone.utc)
-                        # Ghi QueryAuditLog (không lưu PII thô)
+                            db.commit()
+                        # Ghi QueryAuditLog bất đồng bộ trong nền (không giữ khóa DB trên hot-path SSE!)
                         cits = meta_snapshot.get("citations") or []
-                        db.add(
-                            QueryAuditLog(
-                                user_id=current_user.id if current_user else None,
-                                ip_hash=ip_h,
-                                domain=payload.linh_vuc or (cits[0].get("linh_vuc") if cits else None),
-                                latency_ms=round((time.perf_counter() - t_req_start) * 1000.0, 2),
-                                citations_count=len(cits),
-                                is_out_of_scope=len(cits) == 0,
-                                pii_redacted=bool(pii_types),
-                                blocked_injection=False,
-                            )
+                        _enqueue_audit_log(
+                            user_id=current_user.id if current_user else None,
+                            ip_hash=ip_h,
+                            domain=payload.linh_vuc or (cits[0].get("linh_vuc") if cits else None),
+                            latency_ms=round((time.perf_counter() - t_req_start) * 1000.0, 2),
+                            citations_count=len(cits),
+                            is_out_of_scope=len(cits) == 0,
+                            pii_redacted=bool(pii_types),
+                            blocked_injection=False,
                         )
-                        db.commit()
                 except Exception:
                     pass
             yield raw_chunk

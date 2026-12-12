@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -142,6 +143,81 @@ def normalize_informal_vi(text: str) -> str:
     for pat, repl in _INFORMAL_MAP:
         out = pat.sub(repl, out)
     return re.sub(r"\s+", " ", out).strip()
+
+
+# ---------------------------------------------------------------------------
+# Local Trained Query Router (trained by backend/training/train_query_router.py)
+# ---------------------------------------------------------------------------
+_ROUTER_CACHE: Optional[Any] = None
+_ROUTER_LOAD_ATTEMPTED: bool = False
+_ANAPHORA_RE = re.compile(
+    r"\b(trường hợp trên|trường hợp đó|vừa nêu|vừa rồi|quy định này|điều đó|mức phạt đó|vậy còn|thế còn|còn nếu|như vậy thì|bên kia)\b",
+    re.IGNORECASE,
+)
+
+
+def _load_query_router(model_path: Optional[Path] = None) -> Optional[Any]:
+    global _ROUTER_CACHE, _ROUTER_LOAD_ATTEMPTED
+    if model_path is None and _ROUTER_LOAD_ATTEMPTED:
+        return _ROUTER_CACHE
+    target = model_path or (settings.data_path / "models" / "query_router.joblib")
+    if model_path is None:
+        _ROUTER_LOAD_ATTEMPTED = True
+    if not target.exists():
+        return None
+    try:
+        import joblib
+
+        bundle = joblib.load(target)
+        router = bundle.get("router") if isinstance(bundle, dict) else bundle
+        if model_path is None:
+            _ROUTER_CACHE = router
+        return router
+    except Exception as exc:
+        logger.warning("Không nạp được Query Router tại %s: %s", target, exc)
+        return None
+
+
+def predict_query_route(
+    question: str,
+    *,
+    model_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Phân loại nhánh truy vấn cục bộ (<2ms): direct_search | needs_rewrite | out_of_scope."""
+    t0 = time.perf_counter()
+    router = _load_query_router(model_path=model_path)
+    if router is None or not (question or "").strip():
+        return {"route": "unknown", "confidence": 0.0, "router_ms": 0.0}
+    try:
+        probs = router.predict_proba([question.strip()])[0]
+        idx = int(probs.argmax())
+        route = str(router.classes_[idx])
+        conf = round(float(probs[idx]), 4)
+        # Bảo vệ an toàn: nếu câu có đại từ hồi chỉ rõ rệt -> ép sang needs_rewrite
+        if route == "direct_search" and _ANAPHORA_RE.search(question):
+            route = "needs_rewrite"
+            conf = max(conf, 0.85)
+        return {
+            "route": route,
+            "confidence": conf,
+            "router_ms": round((time.perf_counter() - t0) * 1000.0, 3),
+        }
+    except Exception:
+        return {"route": "unknown", "confidence": 0.0, "router_ms": 0.0}
+
+
+def _rewrite_followup_locally(question: str, history: List[Dict[str, str]]) -> str:
+    """Nối ngữ cảnh câu hỏi tiếp nối cực nhanh (<1ms) bằng câu hỏi gần nhất trong lịch sử, tránh tốn 6-8s gọi LLM."""
+    last_user = ""
+    for msg in reversed(history or []):
+        if (msg.get("role") or "").lower() == "user" and (msg.get("content") or "").strip():
+            last_user = str(msg["content"]).strip()
+            break
+    if not last_user:
+        return question
+    # Gộp chủ đề câu trước + câu hỏi tiếp nối thành truy vấn độc lập gọn gàng
+    base_topic = last_user.rstrip("?.! ").strip()[:140]
+    return f"{base_topic} — {question.strip()}"
 
 
 class QueryUnderstander:
@@ -284,11 +360,53 @@ class QueryUnderstander:
         if not bool(qcfg.get("enabled", True)):
             return self._fallback_result(q_clean, explicit_domain, "disabled_in_config")
 
-        # Tối ưu tốc độ: với câu hỏi độc lập (không có lịch sử hội thoại) ở môi trường thực tế,
-        # chuẩn hóa cục bộ + từ điển đồng nghĩa pháp lý trong ~1ms (giảm 3-9 giây độ trễ & tránh 503 kép).
-        # Chỉ gọi LLM viết lại câu hỏi khi có lịch sử hội thoại cần nối ngữ cảnh (multi-turn).
-        if self._llm_callable is None and not history:
-            return self._fallback_result(q_clean, explicit_domain, "fast_local_single_turn")
+        # Chạy Local Query Router (<2ms) để bỏ qua LLM Call #1 cho câu hỏi tự đủ nghĩa (kể cả multi-turn)
+        route_info = predict_query_route(q_clean)
+        if self._llm_callable is None:
+            if not history:
+                res = self._fallback_result(q_clean, explicit_domain, "fast_local_single_turn")
+                res.update(
+                    {
+                        "router_decision": route_info["route"],
+                        "router_confidence": route_info["confidence"],
+                        "router_ms": route_info["router_ms"],
+                    }
+                )
+                return res
+            if route_info["route"] == "direct_search" and route_info["confidence"] >= 0.72:
+                res = self._fallback_result(q_clean, explicit_domain, "fast_local_router_direct_search")
+                res.update(
+                    {
+                        "router_decision": route_info["route"],
+                        "router_confidence": route_info["confidence"],
+                        "router_ms": route_info["router_ms"],
+                    }
+                )
+                return res
+            if route_info["route"] == "out_of_scope" and route_info["confidence"] >= 0.85:
+                res = self._fallback_result(q_clean, explicit_domain, "fast_local_router_out_of_scope")
+                res.update(
+                    {
+                        "router_decision": route_info["route"],
+                        "router_confidence": route_info["confidence"],
+                        "router_ms": route_info["router_ms"],
+                    }
+                )
+                return res
+            # Với câu hỏi nối ngữ cảnh (multi-turn follow-up): mặc định nối ngữ cảnh cục bộ (<1ms)
+            # thay vì chờ LLM rewrite tốn +6-8s TTFB (trừ khi bật rõ use_llm_for_followup: true).
+            if not bool(qcfg.get("use_llm_for_followup", False)):
+                merged_q = _rewrite_followup_locally(q_clean, history)
+                res = self._fallback_result(merged_q, explicit_domain, "fast_local_followup_carryover")
+                res["original_question"] = q_clean
+                res.update(
+                    {
+                        "router_decision": route_info["route"],
+                        "router_confidence": route_info["confidence"],
+                        "router_ms": route_info["router_ms"],
+                    }
+                )
+                return res
 
         timeout = min(float(qcfg.get("llm_timeout_seconds", 6.0)), 6.0)
         prompt = self._build_prompt(normalize_informal_vi(q_clean), history)

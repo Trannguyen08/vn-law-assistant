@@ -1,0 +1,33 @@
+{
+  "base_model": "intfloat/multilingual-e5-small",
+  "finetuned_model_dir": "data/models/e5-small-vn-legal",
+  "training_hardware": "Google Colab Tesla T4 GPU",
+  "loss": "MultipleNegativesRankingLoss (in-batch + same-document hard negatives)",
+  "train_triplets": 4339,
+  "val_triplets": 721,
+  "train_unique_docs": 471,
+  "val_unique_docs": 83,
+  "doc_overlap_train_val": 0,
+  "golden_holdout_excluded": 100,
+  "epochs": 3,
+  "batch_size": 32,
+  "learning_rate": 2e-05,
+  "before_metrics": {
+    "recall@1": 0.6699,
+    "recall@5": 0.9182,
+    "mrr@10": 0.7754,
+    "ndcg@10": 0.8229
+  },
+  "after_metrics": {
+    "recall@1": 0.9515,
+    "recall@5": 0.9972,
+    "mrr@10": 0.9713,
+    "ndcg@10": 0.9782
+  },
+  "delta": {
+    "recall@1": 0.2816,
+    "recall@5": 0.079,
+    "mrr@10": 0.1959,
+    "ndcg@10": 0.1553
+  }
+}

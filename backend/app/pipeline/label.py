@@ -292,3 +292,123 @@ def label_articles_with_llm(
         logger.warning("Gán nhãn LLM gặp lỗi (bỏ qua an toàn): %s", exc)
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Supervised ML Classifier Integration (trained by backend/training/train_legal_classifier.py)
+# ---------------------------------------------------------------------------
+_ML_BUNDLE_CACHE: Optional[Dict[str, Any]] = None
+_ML_BUNDLE_LOAD_ATTEMPTED: bool = False
+
+
+def _load_ml_classifier_bundle(model_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Lazy-load trained scikit-learn classifier bundle if present on disk."""
+    global _ML_BUNDLE_CACHE, _ML_BUNDLE_LOAD_ATTEMPTED
+    if model_path is None and _ML_BUNDLE_LOAD_ATTEMPTED:
+        return _ML_BUNDLE_CACHE
+
+    target = model_path or (settings.data_path / "models" / "legal_clause_classifier.joblib")
+    if model_path is None:
+        _ML_BUNDLE_LOAD_ATTEMPTED = True
+
+    if not target.exists():
+        return None
+    try:
+        import joblib
+
+        bundle = joblib.load(target)
+        if model_path is None:
+            _ML_BUNDLE_CACHE = bundle
+        return bundle
+    except Exception as exc:
+        logger.warning("Không nạp được ML classifier tại %s: %s", target, exc)
+        return None
+
+
+def predict_clause_type_ml(
+    title: str,
+    content: str,
+    *,
+    model_path: Optional[Path] = None,
+    min_confidence: float = 0.45,
+) -> Optional[tuple[str, float]]:
+    """Dự đoán loại điều khoản (`loai_dieu_khoan`) bằng mô hình ML đã huấn luyện."""
+    bundle = _load_ml_classifier_bundle(model_path=model_path)
+    if not bundle or "clause_classifier" not in bundle:
+        return None
+    clf = bundle["clause_classifier"]
+    text = f"{title or ''} {(content or '')[:1200]}".strip()
+    if not text:
+        return None
+    probs = clf.predict_proba([text])[0]
+    best_idx = int(probs.argmax())
+    conf = float(probs[best_idx])
+    if conf < min_confidence:
+        return None
+    return str(clf.classes_[best_idx]), round(conf, 4)
+
+
+def predict_domain_ml(
+    title: str,
+    text: str,
+    *,
+    model_path: Optional[Path] = None,
+    min_confidence: float = 0.50,
+) -> Optional[tuple[str, float]]:
+    """Dự đoán lĩnh vực pháp luật (`linh_vuc`) bằng mô hình ML đã huấn luyện."""
+    bundle = _load_ml_classifier_bundle(model_path=model_path)
+    if not bundle or "domain_classifier" not in bundle:
+        return None
+    clf = bundle["domain_classifier"]
+    sample = f"{title or ''} {(text or '')[:1000]}".strip()
+    if not sample:
+        return None
+    probs = clf.predict_proba([sample])[0]
+    best_idx = int(probs.argmax())
+    conf = float(probs[best_idx])
+    if conf < min_confidence:
+        return None
+    return str(clf.classes_[best_idx]), round(conf, 4)
+
+
+def label_document_hybrid(
+    metadata: Dict[str, Any],
+    clean_text: str,
+    nodes: List[ParsedNode],
+    *,
+    model_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Kết hợp Rule-based + Supervised ML classifier (nếu model đã train) với source='ml_model'."""
+    labels = label_document_rule_based(metadata, clean_text, nodes)
+    bundle = _load_ml_classifier_bundle(model_path=model_path)
+    if not bundle:
+        return labels
+
+    title = metadata.get("ten") or ""
+    ml_domain = predict_domain_ml(title, clean_text, model_path=model_path)
+    if ml_domain and not metadata.get("linh_vuc"):
+        dom_val, dom_conf = ml_domain
+        for lbl in labels:
+            if lbl.get("node_temp_id") is None and lbl.get("category") == "linh_vuc":
+                if dom_conf > float(lbl.get("confidence", 0.0)):
+                    lbl["value"] = dom_val
+                    lbl["source"] = "ml_model"
+                    lbl["confidence"] = dom_conf
+                break
+
+    for node in nodes:
+        if node.level != "dieu":
+            continue
+        ml_clause = predict_clause_type_ml(node.tieu_de, node.noi_dung, model_path=model_path)
+        if ml_clause:
+            c_val, c_conf = ml_clause
+            labels.append(
+                {
+                    "node_temp_id": node.temp_id,
+                    "category": "loai_dieu_khoan",
+                    "value": c_val,
+                    "source": "ml_model",
+                    "confidence": c_conf,
+                }
+            )
+    return labels

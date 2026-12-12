@@ -1,0 +1,30 @@
+{
+  "model_path": "C:\\vn-law-assistant\\data\\models\\ltr_reranker.joblib",
+  "model_size_kb": 96.7,
+  "feature_names": [
+    "vector_score",
+    "bm25_score",
+    "rrf_score",
+    "rank_inv",
+    "vector_gap_from_top",
+    "rrf_gap_from_top",
+    "exact_dieu_match",
+    "exact_so_hieu_match",
+    "title_jaccard",
+    "content_coverage",
+    "is_effective",
+    "content_len_norm"
+  ],
+  "train_queries": 48,
+  "val_queries": 12,
+  "train_pairs": 384,
+  "train_seconds": 0.833,
+  "val_spearman_rho": 0.4583,
+  "val_top1_agreement": 0.6667,
+  "val_top5_overlap": 0.7333,
+  "student_p50_ms": 9.507,
+  "student_p95_ms": 14.02,
+  "calibrated_cascade_margin": 0.35,
+  "calibrated_min_top1_score": 0.0,
+  "estimated_cascade_skip_rate": 0.8333
+}

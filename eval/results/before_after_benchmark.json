@@ -1,0 +1,49 @@
+{
+  "benchmark": "End-to-End Speed Benchmark: Before (12-layer Cross-Encoder) vs After (Cascade LTR + Local Query Router)",
+  "dataset": "eval/dataset_draft.jsonl",
+  "before_cross_encoder_only": {
+    "mode": "before_cross_encoder_only",
+    "enable_ltr_cascade": false,
+    "cascade_skip_rate": 0.0,
+    "num_queries": 20,
+    "recall@5": 0.4,
+    "mrr": 0.3417,
+    "total_mean_ms": 2927.97,
+    "total_p50_ms": 3295.68,
+    "total_p95_ms": 3666.62,
+    "rerank_mean_ms": 2534.34,
+    "rerank_p50_ms": 2855.84,
+    "rerank_p95_ms": 3232.95,
+    "search_mean_ms": 337.31
+  },
+  "after_cascade_ltr": {
+    "mode": "after_cascade_ltr",
+    "enable_ltr_cascade": true,
+    "cascade_skip_rate": 0.5143,
+    "num_queries": 20,
+    "recall@5": 0.4,
+    "mrr": 0.35,
+    "total_mean_ms": 1844.03,
+    "total_p50_ms": 1786.1,
+    "total_p95_ms": 3518.29,
+    "rerank_mean_ms": 1504.71,
+    "rerank_p50_ms": 1418.21,
+    "rerank_p95_ms": 3191.8,
+    "search_mean_ms": 285.26
+  },
+  "local_query_router_multiturn": {
+    "num_queries": 20,
+    "multi_turn_llm_bypass_rate": 1.0,
+    "router_p50_ms": 9.332,
+    "router_p95_ms": 310.181
+  },
+  "comparison": {
+    "recall@5_delta": 0.0,
+    "mrr_delta": 0.0083,
+    "cascade_skip_rate": 0.5143,
+    "rerank_speedup_x": 1.68,
+    "rerank_latency_reduction_pct": 40.6,
+    "total_speedup_x": 1.59,
+    "total_latency_reduction_pct": 37.0
+  }
+}

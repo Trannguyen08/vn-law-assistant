@@ -1,0 +1,36 @@
+{
+  "model_name": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+  "max_length": 256,
+  "candidates_per_query": 8,
+  "num_timed_batches": 12,
+  "pytorch_fp32": {
+    "mean_ms": 1911.09,
+    "p50_ms": 1837.11,
+    "p95_ms": 2258.89
+  },
+  "onnx_fp32": {
+    "mean_ms": 1059.03,
+    "p50_ms": 1067.0,
+    "p95_ms": 1192.83,
+    "model_size_mb": 449.07,
+    "speedup_vs_pytorch": 1.8,
+    "fidelity_vs_pytorch": {
+      "top1_agreement": 1.0,
+      "top5_overlap": 1.0,
+      "spearman_rho": 1.0
+    }
+  },
+  "onnx_int8": {
+    "mean_ms": 1977.97,
+    "p50_ms": 2003.48,
+    "p95_ms": 2195.46,
+    "model_size_mb": 112.89,
+    "size_reduction_pct": 74.9,
+    "speedup_vs_pytorch": 0.97,
+    "fidelity_vs_pytorch": {
+      "top1_agreement": 1.0,
+      "top5_overlap": 0.95,
+      "spearman_rho": 0.9762
+    }
+  }
+}

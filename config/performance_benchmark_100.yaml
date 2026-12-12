@@ -1,0 +1,127 @@
+# LegalVN Dedicated Performance & Latency Benchmark Suite (100 Test Cases)
+# Dùng để đo tốc độ phản hồi (p50/p95/mean ms) theo từng loại câu hỏi mỗi khi tối ưu hệ thống.
+# Chạy bằng: python eval/run_performance_benchmark.py [--limit 100] [--category single_turn_factual]
+version: "1.0"
+categories:
+  - calculator_fast_path
+  - cache_hit_repeat
+  - single_turn_factual
+  - multi_turn_independent
+  - multi_turn_contextual
+  - complex_multihop
+  - rejected_draft_and_oos
+
+cases:
+  # ==================== 1. CALCULATOR FAST-PATH (15 cases) ====================
+  - {id: P001, category: calculator_fast_path, question: "Lương gross 30 triệu/tháng, có 1 người phụ thuộc, tính thuế TNCN?"}
+  - {id: P002, category: calculator_fast_path, question: "Lương gross 20 triệu đồng, không có người phụ thuộc, đóng thuế TNCN bao nhiêu?"}
+  - {id: P003, category: calculator_fast_path, question: "Lương gross 45 triệu/tháng, có 2 người phụ thuộc, tính thuế thu nhập cá nhân?"}
+  - {id: P004, category: calculator_fast_path, question: "Lương gross 18 triệu/tháng, có 1 người phụ thuộc, có phải đóng thuế TNCN không?"}
+  - {id: P005, category: calculator_fast_path, question: "Lương gross 60 triệu/tháng, 0 người phụ thuộc, tính thuế TNCN phải nộp?"}
+  - {id: P006, category: calculator_fast_path, question: "Tính trợ cấp thôi việc làm việc 5 năm, lương bình quân 12 triệu/tháng"}
+  - {id: P007, category: calculator_fast_path, question: "Tính trợ cấp thôi việc làm việc 3 năm 4 tháng, lương bình quân 15 triệu/tháng"}
+  - {id: P008, category: calculator_fast_path, question: "Tính trợ cấp thôi việc làm việc 7 năm 8 tháng, lương bình quân 20 triệu/tháng"}
+  - {id: P009, category: calculator_fast_path, question: "Tính trợ cấp mất việc làm làm việc 4 năm, lương 10 triệu/tháng"}
+  - {id: P010, category: calculator_fast_path, question: "Tính trợ cấp mất việc làm làm việc 6 năm 5 tháng, lương bình quân 14 triệu/tháng"}
+  - {id: P011, category: calculator_fast_path, question: "Vay 100 triệu trong 12 tháng lãi suất 20%/năm thì tiền lãi bao nhiêu?"}
+  - {id: P012, category: calculator_fast_path, question: "Vay 250 triệu trong 6 tháng lãi suất 18%/năm tính tiền lãi phải trả?"}
+  - {id: P013, category: calculator_fast_path, question: "Vay 50 triệu trong 12 tháng lãi suất 30%/năm có vượt trần lãi suất không?"}
+  - {id: P014, category: calculator_fast_path, question: "Tính án phí dân sự sơ thẩm cho vụ tranh chấp tài sản 500 triệu đồng"}
+  - {id: P015, category: calculator_fast_path, question: "Tính án phí dân sự sơ thẩm cho tranh chấp hợp đồng giá trị 1,2 tỷ đồng"}
+
+  # ==================== 2. CACHE HIT REPEAT (10 cases) ====================
+  - {id: P016, category: cache_hit_repeat, question: "Lương gross 30 triệu/tháng, có 1 người phụ thuộc, tính thuế TNCN?"}
+  - {id: P017, category: cache_hit_repeat, question: "Tính trợ cấp thôi việc làm việc 5 năm, lương bình quân 12 triệu/tháng"}
+  - {id: P018, category: cache_hit_repeat, question: "Vay 100 triệu trong 12 tháng lãi suất 20%/năm thì tiền lãi bao nhiêu?"}
+  - {id: P019, category: cache_hit_repeat, question: "Tính án phí dân sự sơ thẩm cho vụ tranh chấp tài sản 500 triệu đồng"}
+  - {id: P020, category: cache_hit_repeat, question: "Lương gross 20 triệu đồng, không có người phụ thuộc, đóng thuế TNCN bao nhiêu?"}
+  - {id: P021, category: cache_hit_repeat, question: "Thời gian thử việc tối đa theo Bộ luật Lao động 2019 là bao lâu?", warmup_first: true}
+  - {id: P022, category: cache_hit_repeat, question: "Chạy xe máy vượt đèn đỏ bị phạt bao nhiêu tiền theo Nghị định 168?", warmup_first: true}
+  - {id: P023, category: cache_hit_repeat, question: "Con dưới 36 tháng tuổi sau ly hôn giao cho ai nuôi?", warmup_first: true}
+  - {id: P024, category: cache_hit_repeat, question: "Điều kiện để được hưởng lương hưu theo Luật Bảo hiểm xã hội 2024 cần đóng tối thiểu bao nhiêu năm?", warmup_first: true}
+  - {id: P025, category: cache_hit_repeat, question: "Số ngày nghỉ phép năm của người lao động làm việc trong điều kiện bình thường là bao nhiêu ngày?", warmup_first: true}
+
+  # ==================== 3. SINGLE-TURN FACTUAL LEGAL QA (30 cases) ====================
+  - {id: P026, category: single_turn_factual, question: "Thời gian thử việc tối đa theo Bộ luật Lao động 2019 là bao lâu?"}
+  - {id: P027, category: single_turn_factual, question: "Mức lương thử việc tối thiểu là bao nhiêu phần trăm lương chính thức?"}
+  - {id: P028, category: single_turn_factual, question: "Nghỉ thai sản lao động nữ được nghỉ mấy tháng?"}
+  - {id: P029, category: single_turn_factual, question: "Số ngày nghỉ phép năm của người lao động làm việc trong điều kiện bình thường là bao nhiêu ngày?"}
+  - {id: P030, category: single_turn_factual, question: "Người lao động đơn phương chấm dứt hợp đồng không xác định thời hạn phải báo trước bao nhiêu ngày?"}
+  - {id: P031, category: single_turn_factual, question: "Tiền lương làm thêm giờ vào ngày thường, ngày nghỉ hằng tuần và ngày lễ tết tính thế nào?"}
+  - {id: P032, category: single_turn_factual, question: "Các trường hợp người sử dụng lao động được áp dụng hình thức kỷ luật sa thải là gì?"}
+  - {id: P033, category: single_turn_factual, question: "Điều kiện để được hưởng lương hưu theo Luật Bảo hiểm xã hội 2024 cần đóng tối thiểu bao nhiêu năm?"}
+  - {id: P034, category: single_turn_factual, question: "Chạy xe máy vượt đèn đỏ bị phạt bao nhiêu tiền theo Nghị định 168?"}
+  - {id: P035, category: single_turn_factual, question: "Ô tô vượt đèn đỏ bị phạt bao nhiêu tiền và trừ mấy điểm bằng lái theo Nghị định 168?"}
+  - {id: P036, category: single_turn_factual, question: "Mức phạt vi phạm nồng độ cồn đối với xe máy theo Nghị định 168/2024/NĐ-CP?"}
+  - {id: P037, category: single_turn_factual, question: "Không đội mũ bảo hiểm khi đi xe máy bị phạt bao nhiêu tiền?"}
+  - {id: P038, category: single_turn_factual, question: "Đi ngược chiều trên đường cao tốc bằng ô tô bị phạt bao nhiêu tiền?"}
+  - {id: P039, category: single_turn_factual, question: "Con dưới 36 tháng tuổi sau ly hôn giao cho ai nuôi?"}
+  - {id: P040, category: single_turn_factual, question: "Độ tuổi kết hôn hợp pháp của nam và nữ theo Luật Hôn nhân và Gia đình 2014?"}
+  - {id: P041, category: single_turn_factual, question: "Chồng có được yêu cầu ly hôn khi vợ đang mang thai hoặc nuôi con dưới 12 tháng tuổi không?"}
+  - {id: P042, category: single_turn_factual, question: "Nguyên tắc chia tài sản chung của vợ chồng khi ly hôn theo Luật Hôn nhân và Gia đình?"}
+  - {id: P043, category: single_turn_factual, question: "Lãi suất vay dân sự theo thỏa thuận tối đa là bao nhiêu phần trăm một năm?"}
+  - {id: P044, category: single_turn_factual, question: "Hàng thừa kế thứ nhất theo Bộ luật Dân sự 2015 gồm những ai?"}
+  - {id: P045, category: single_turn_factual, question: "Thời hiệu khởi kiện yêu cầu bồi thường thiệt hại ngoài hợp đồng là bao lâu?"}
+  - {id: P046, category: single_turn_factual, question: "Độ tuổi thành niên và năng lực hành vi dân sự đầy đủ theo Bộ luật Dân sự 2015?"}
+  - {id: P047, category: single_turn_factual, question: "Công chức nhà nước có được thành lập và quản lý doanh nghiệp tư nhân không?"}
+  - {id: P048, category: single_turn_factual, question: "Thời hạn góp vốn điều lệ khi thành lập công ty TNHH là bao nhiêu ngày?"}
+  - {id: P049, category: single_turn_factual, question: "Đất đai tại Việt Nam thuộc quyền sở hữu của ai theo Luật Đất đai 2024?"}
+  - {id: P050, category: single_turn_factual, question: "Điều kiện chuyển nhượng quyền sử dụng đất theo Luật Đất đai 2024 là gì?"}
+  - {id: P051, category: single_turn_factual, question: "Các hành vi bị nghiêm cấm về an ninh mạng theo Luật An ninh mạng 2018?"}
+  - {id: P052, category: single_turn_factual, question: "Người từ bao nhiêu tuổi phải chịu trách nhiệm hình sự về mọi tội phạm?"}
+  - {id: P053, category: single_turn_factual, question: "Các hành vi bị nghiêm cấm trong lĩnh vực lao động theo Điều 8 Bộ luật Lao động 2019?"}
+  - {id: P054, category: single_turn_factual, question: "Thời hạn giải quyết thủ tục cấp giấy chứng nhận đăng ký doanh nghiệp là mấy ngày?"}
+  - {id: P055, category: single_turn_factual, question: "Quyền và nghĩa vụ của người thuê nhà ở theo Luật Nhà ở 2023?"}
+
+  # ==================== 4. MULTI-TURN INDEPENDENT (Local Router Bypass, 15 cases) ====================
+  - {id: P056, category: multi_turn_independent, question: "Thời gian thử việc tối đa cho vị trí trình độ đại học là bao nhiêu ngày?", with_history: true}
+  - {id: P057, category: multi_turn_independent, question: "Mức phạt vượt đèn đỏ xe máy theo Nghị định 168/2024/NĐ-CP là bao nhiêu?", with_history: true}
+  - {id: P058, category: multi_turn_independent, question: "Điều kiện kết hôn theo Điều 8 Luật Hôn nhân và Gia đình 2014 là gì?", with_history: true}
+  - {id: P059, category: multi_turn_independent, question: "Lãi suất vay dân sự tối đa theo Điều 468 Bộ luật Dân sự 2015?", with_history: true}
+  - {id: P060, category: multi_turn_independent, question: "Tuổi nghỉ hưu của lao động nam và nữ theo Bộ luật Lao động 2019?", with_history: true}
+  - {id: P061, category: multi_turn_independent, question: "Điều kiện hưởng trợ cấp thất nghiệp theo Luật Việc làm gồm những gì?", with_history: true}
+  - {id: P062, category: multi_turn_independent, question: "Thủ tục đơn phương ly hôn tại Tòa án nhân dân cấp huyện cần nộp hồ sơ gì?", with_history: true}
+  - {id: P063, category: multi_turn_independent, question: "Quyền thừa kế không phụ thuộc vào nội dung di chúc áp dụng cho ai?", with_history: true}
+  - {id: P064, category: multi_turn_independent, question: "Tội lừa đảo chiếm đoạt tài sản theo Điều 174 Bộ luật Hình sự bị phạt thế nào?", with_history: true}
+  - {id: P065, category: multi_turn_independent, question: "Người sử dụng lao động có quyền giữ bản chính giấy tờ tùy thân của nhân viên không?", with_history: true}
+  - {id: P066, category: multi_turn_independent, question: "Quy định về thời giờ làm việc bình thường trong một ngày và một tuần?", with_history: true}
+  - {id: P067, category: multi_turn_independent, question: "Mức phạt sử dụng điện thoại khi đang lái xe máy theo Nghị định 168?", with_history: true}
+  - {id: P068, category: multi_turn_independent, question: "Quyền tác giả đối với tác phẩm tạo ra trong quá trình làm việc thuộc về ai?", with_history: true}
+  - {id: P069, category: multi_turn_independent, question: "Điều kiện để hợp đồng dân sự có hiệu lực theo Bộ luật Dân sự 2015?", with_history: true}
+  - {id: P070, category: multi_turn_independent, question: "Mức giảm trừ gia cảnh thuế TNCN hiện nay cho bản thân và người phụ thuộc là bao nhiêu?", with_history: true}
+
+  # ==================== 5. MULTI-TURN CONTEXTUAL FOLLOW-UP (LLM History Rewrite, 10 cases) ====================
+  - {id: P071, category: multi_turn_contextual, question: "Vậy trường hợp người mẹ không đủ điều kiện nuôi con thì sao?", with_history: true}
+  - {id: P072, category: multi_turn_contextual, question: "Còn nếu tái phạm hành vi đó thì bị xử lý nặng hơn không?", with_history: true}
+  - {id: P073, category: multi_turn_contextual, question: "Thế còn áp dụng cho xe ô tô thì mức phạt là bao nhiêu?", with_history: true}
+  - {id: P074, category: multi_turn_contextual, question: "Quy định vừa nêu có hiệu lực từ ngày nào vậy?", with_history: true}
+  - {id: P075, category: multi_turn_contextual, question: "Điều khoản đó có ngoại lệ nào không?", with_history: true}
+  - {id: P076, category: multi_turn_contextual, question: "Nếu bên kia không tự nguyện thi hành thì tôi phải làm gì tiếp theo?", with_history: true}
+  - {id: P077, category: multi_turn_contextual, question: "Trường hợp trên có bị trừ điểm giấy phép lái xe không?", with_history: true}
+  - {id: P078, category: multi_turn_contextual, question: "Vậy hồ sơ cho thủ tục này nộp ở cơ quan nào?", with_history: true}
+  - {id: P079, category: multi_turn_contextual, question: "Còn nếu người vi phạm dưới 18 tuổi thì xử lý thế nào?", with_history: true}
+  - {id: P080, category: multi_turn_contextual, question: "Như vậy tôi có quyền khiếu nại quyết định đó không?", with_history: true}
+
+  # ==================== 6. COMPLEX / MULTI-HOP LEGAL QA (10 cases) ====================
+  - {id: P081, category: complex_multihop, question: "Người lao động có được đóng bảo hiểm xã hội trong thời gian thử việc không?"}
+  - {id: P082, category: complex_multihop, question: "Công ty tự ý sa thải nhân viên không báo trước phải bồi thường những khoản tiền nào?"}
+  - {id: P083, category: complex_multihop, question: "Chủ nhà tự ý đuổi người thuê trước hạn hợp đồng có vi phạm pháp luật và phải đền cọc không?"}
+  - {id: P084, category: complex_multihop, question: "Vượt đèn đỏ gây tai nạn giao thông chết người thì bị xử phạt hành chính hay truy cứu hình sự?"}
+  - {id: P085, category: complex_multihop, question: "Người lao động tham gia BHXH sau ngày 01/7/2025 có được rút bảo hiểm xã hội một lần không?"}
+  - {id: P086, category: complex_multihop, question: "Mua bán đất bằng giấy viết tay không công chứng có bị vô hiệu và được cấp sổ đỏ không?"}
+  - {id: P087, category: complex_multihop, question: "Cho vay nặng lãi trên 100%/năm vừa bị xử phạt hành chính hay bị khởi tố hình sự?"}
+  - {id: P088, category: complex_multihop, question: "Ly hôn đơn phương khi chồng ngoại tình thì tài sản chung và quyền nuôi con giải quyết thế nào?"}
+  - {id: P089, category: complex_multihop, question: "Đăng tin sai sự thật vu khống người khác trên Facebook bị xử phạt hành chính hay hình sự?"}
+  - {id: P090, category: complex_multihop, question: "Kinh doanh online không đăng ký hộ kinh doanh và không đóng thuế bị xử lý như thế nào?"}
+
+  # ==================== 7. REJECTED DRAFT & OUT-OF-SCOPE GUARD (10 cases) ====================
+  - {id: P091, category: rejected_draft_and_oos, question: "Việc lấy ý kiến người dân về hiến tạng dưới 18 tuổi đã được thông qua chưa?"}
+  - {id: P092, category: rejected_draft_and_oos, question: "Dự thảo đề xuất cho phép người dưới 18 tuổi hiến tạng đã có hiệu lực chưa?"}
+  - {id: P093, category: rejected_draft_and_oos, question: "Cách nấu phở bò Hà Nội ngon nhất tại nhà là gì?"}
+  - {id: P094, category: rejected_draft_and_oos, question: "Hôm nay thời tiết ở TP Hồ Chí Minh có mưa không?"}
+  - {id: P095, category: rejected_draft_and_oos, question: "Dự báo giá vàng SJC tuần tới tăng hay giảm?"}
+  - {id: P096, category: rejected_draft_and_oos, question: "Viết giúp tôi một bài thơ lục bát về mùa thu Hà Nội"}
+  - {id: P097, category: rejected_draft_and_oos, question: "Nên mua iPhone 16 Pro hay Samsung Galaxy S25 Ultra?"}
+  - {id: P098, category: rejected_draft_and_oos, question: "Viết code Python sắp xếp mảng nhanh quicksort giúp mình"}
+  - {id: P099, category: rejected_draft_and_oos, question: "Kết quả bóng đá Ngoại hạng Anh đêm qua đội nào thắng?"}
+  - {id: P100, category: rejected_draft_and_oos, question: "Đề xuất lịch trình du lịch Đà Lạt 3 ngày 2 đêm tiết kiệm"}

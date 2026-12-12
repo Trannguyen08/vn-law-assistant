@@ -30,8 +30,19 @@ def _warmup_semantic_retrieval() -> None:
 
         rcfg = get_retrieval_config()
         if (rcfg.mode or "semantic").lower() == "semantic":
-            logger.info("Đang pre-warm Semantic Retrieval (FAISS + Embedding + Reranker) trong nền...")
-            get_semantic_pipeline().ensure_ready(db)
+            logger.info("Đang pre-warm Semantic Retrieval (FAISS + Embedding + LTR + Router) trong nền...")
+            pipe = get_semantic_pipeline()
+            pipe.ensure_ready(db)
+            try:
+                from app.retrieval.query_understanding import predict_query_route
+
+                predict_query_route("Thời gian thử việc tối đa là bao lâu?")
+                pipe.hybrid.vector_store.encode_query("warmup")
+                rr = pipe._get_reranker()
+                if rr is not None:
+                    rr._load_ltr_bundle()
+            except Exception:
+                pass
             logger.info("Pre-warm Semantic Retrieval hoàn tất — sẵn sàng phục vụ câu hỏi đầu tiên!")
     except Exception as exc:
         logger.warning("Pre-warm Semantic Retrieval bỏ qua: %s", exc)
