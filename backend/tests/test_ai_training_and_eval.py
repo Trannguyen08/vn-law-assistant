@@ -271,3 +271,45 @@ def test_vercel_serverless_config_and_security(monkeypatch):
     assert (ROOT_DIR / "vercel.json").exists()
     assert (ROOT_DIR / "api" / "index.py").exists()
     assert (ROOT_DIR / "requirements.txt").exists()
+
+
+def test_serverless_sql_search_no_full_rebuild(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.database import Base
+    from app.models.db_models import Chunk, Document
+    from app.pipeline.index import LegalSearchIndex
+
+    eng = create_engine(f"sqlite:///{(tmp_path / 'srv.db').as_posix()}")
+    Base.metadata.create_all(bind=eng)
+    Sess = sessionmaker(bind=eng)
+    db = Sess()
+    try:
+        doc = Document(
+            so_hieu="45/2019/QH14",
+            ten="Bộ luật Lao động 2019",
+            loai_van_ban="Bộ luật",
+            linh_vuc="Lao động",
+            nguon="vbpl",
+            url="https://example.com/blld-2019",
+        )
+        db.add(doc)
+        db.flush()
+        db.add(
+            Chunk(
+                document_id=doc.id,
+                citation="Điều 25 — Bộ luật Lao động 2019",
+                content="Thời gian thử việc không quá 60 ngày đối với công việc cần trình độ cao đẳng trở lên.",
+            )
+        )
+        db.commit()
+
+        monkeypatch.setenv("VERCEL", "1")
+        idx = LegalSearchIndex()
+        # Should NOT build full RAM index (_chunks stays empty) while returning SQL-prefiltered BM25 hit
+        hits = idx.search(db, "Thời gian thử việc tối đa Bộ luật Lao động 2019", top_k=3)
+        assert idx._chunks == []
+        assert len(hits) == 1
+        assert hits[0]["so_hieu"] == "45/2019/QH14"
+    finally:
+        db.close()
