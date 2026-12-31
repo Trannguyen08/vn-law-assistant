@@ -52,6 +52,7 @@ _CACHE_LOCK = threading.Lock()
 _RAG_CPU_SEMAPHORE = threading.BoundedSemaphore(value=4)
 _HAS_CHUNKS_CACHE: Tuple[Optional[bool], float] = (None, 0.0)
 _DOC_STATUS_CACHE: Dict[int, Tuple[str, float]] = {}
+_DOC_META_CACHE: Dict[int, Tuple[Dict[str, Any], float]] = {}
 _DOC_STATUS_TTL_SEC = 300.0
 _HAS_CHUNKS_TTL_SEC = 60.0
 
@@ -63,8 +64,10 @@ def invalidate_doc_status_cache(doc_id: Optional[int] = None) -> None:
         _HAS_CHUNKS_CACHE = (None, 0.0)
         if doc_id is None:
             _DOC_STATUS_CACHE.clear()
+            _DOC_META_CACHE.clear()
         else:
             _DOC_STATUS_CACHE.pop(int(doc_id), None)
+            _DOC_META_CACHE.pop(int(doc_id), None)
 
 
 def _has_indexed_chunks(db: Session) -> bool:
@@ -101,6 +104,66 @@ def _get_doc_statuses_cached(db: Session, doc_ids: List[int]) -> Dict[int, str]:
                 _DOC_STATUS_CACHE[int(did)] = (st, now)
                 result[int(did)] = st
     return result
+
+
+def _get_doc_meta_cached(db: Session, doc_ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    """Đọc ngày ban hành, ngày hiệu lực, cơ quan ban hành & tình trạng hiệu lực từ RAM cache (TTL 5 phút)."""
+    now = time.monotonic()
+    clean_ids = list({int(did) for did in doc_ids if did is not None})
+    result: Dict[int, Dict[str, Any]] = {}
+    missing: List[int] = []
+    with _CACHE_LOCK:
+        for did in clean_ids:
+            entry = _DOC_META_CACHE.get(did)
+            if entry is not None and (now - entry[1]) < _DOC_STATUS_TTL_SEC:
+                result[did] = entry[0]
+            else:
+                missing.append(did)
+    if missing:
+        rows = (
+            db.query(
+                Document.id,
+                Document.tinh_trang_hieu_luc,
+                Document.ngay_ban_hanh,
+                Document.ngay_hieu_luc,
+                Document.co_quan_ban_hanh,
+            )
+            .filter(Document.id.in_(missing))
+            .all()
+        )
+        with _CACHE_LOCK:
+            for did, st, nbh, nhl, cq in rows:
+                meta = {
+                    "tinh_trang_hieu_luc": st or "Còn hiệu lực",
+                    "ngay_ban_hanh": nbh,
+                    "ngay_hieu_luc": nhl,
+                    "co_quan_ban_hanh": cq,
+                }
+                _DOC_META_CACHE[int(did)] = (meta, now)
+                result[int(did)] = meta
+    return result
+
+
+def _enrich_citations_with_doc_meta(db: Session, citations: List[Dict[str, Any]]) -> None:
+    """Bổ sung ngay_ban_hanh, ngay_hieu_luc, co_quan_ban_hanh vào danh sách citations."""
+    if not citations:
+        return
+    meta_map = _get_doc_meta_cached(db, [c["document_id"] for c in citations if c.get("document_id") is not None])
+    for c in citations:
+        did = c.get("document_id")
+        if did is None:
+            continue
+        m = meta_map.get(int(did))
+        if not m:
+            continue
+        if m.get("ngay_ban_hanh"):
+            c["ngay_ban_hanh"] = m["ngay_ban_hanh"]
+        if m.get("ngay_hieu_luc"):
+            c["ngay_hieu_luc"] = m["ngay_hieu_luc"]
+        if m.get("co_quan_ban_hanh"):
+            c["co_quan_ban_hanh"] = m["co_quan_ban_hanh"]
+        if m.get("tinh_trang_hieu_luc") and not c.get("tinh_trang_hieu_luc"):
+            c["tinh_trang_hieu_luc"] = m["tinh_trang_hieu_luc"]
 
 
 def _is_short_direct_question(question: str) -> bool:
@@ -292,6 +355,7 @@ def retrieve_citations_with_meta(
                 ]
                 if filtered:
                     citations = filtered
+            _enrich_citations_with_doc_meta(db, citations)
             return citations, {
                 "retrieval_mode": "semantic",
                 "query_info": res.get("query_info") or {},
@@ -312,6 +376,7 @@ def retrieve_citations_with_meta(
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     citations = _format_hits_to_citations(hits, keywords)
+    _enrich_citations_with_doc_meta(db, citations)
     related_docs: List[Dict[str, Any]] = []
     if citations:
         try:
@@ -609,7 +674,14 @@ GROUNDED_SYSTEM_PROMPT = (
     "4. **Lọc nhiễu tuyệt đối (CHỐNG LAN MAN SANG LUẬT KHÁC):** Nếu trong NGỮ CẢNH PHÁP LÝ có lẫn các đoạn luật không liên quan đến CHỦ ĐỀ CỐT LÕI của câu hỏi (ví dụ người dùng hỏi về dự thảo/luật hiến tạng có nhắc thêm cụm từ phụ như 'gây hoang mang', nhưng ngữ cảnh chỉ có Luật Báo chí về 'gây hoang mang'), hãy **BỎ QUA HOÀN TOÀN** các đoạn luật lệch chủ đề đó — TUYỆT ĐỐI KHÔNG lan man diễn giải luật không liên quan.\n"
     "5. Nếu ngữ cảnh có nhiều văn bản cùng chủ đề (ví dụ Nghị định cũ và Nghị định mới hơn), ưu tiên nêu quy định của văn bản mới hơn trước và nhắc rõ nếu có cảnh báo hiệu lực. Nếu nguồn trích dẫn có tình trạng **'Dự thảo'** (đang lấy ý kiến), hãy giải thích rõ nội dung đề xuất và **luôn ghi chú rõ `[Bản dự thảo đang lấy ý kiến — chưa có hiệu lực chính thức]`**; nếu văn bản đã chính thức ban hành hoặc dự thảo đã được thông qua thành văn bản chính thức thì trình bày tự tin như quy định hiện hành.\n"
     "6. **Khi dữ liệu chưa có văn bản về chủ đề chính (hoặc người dùng hỏi về dự thảo / đề xuất lấy ý kiến đã thông qua hay bị bác bỏ chưa):** Hãy trả lời rõ ràng, trực diện trong mục `### Tóm tắt nhanh`: nêu rõ đề xuất/dự thảo này **không có trong danh mục văn bản có hiệu lực** (có thể **đã bị bác bỏ / không được thông qua** khi biểu quyết, hoặc **đang trong trạng thái dự thảo lấy ý kiến / chưa ban hành chính thức**), nhấn mạnh rằng **những dự thảo đã bị bác bỏ hoặc chưa được thông qua sẽ không có căn cứ pháp lý hiệu lực để áp dụng hay trích dẫn**. **BỎ QUA HOÀN TOÀN** mục `### Chi tiết theo quy định`, `### Lưu ý thực tế`, `### Bước tiếp theo nên làm` và **KHÔNG** viết `### Có thể bạn cũng quan tâm` nếu các văn bản trong ngữ cảnh bị lệch chủ đề (tuyệt đối không kéo luật khác như Hình sự, Thanh niên... vào gợi ý).\n"
-    "7. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
+    "7. **Trình bày đa dạng, trực quan & đầy đủ chiều sâu (RẤT QUAN TRỌNG):** Dù câu hỏi của người dùng ngắn (vd: 'thử việc', 'vượt đèn đỏ', 'ly hôn'), nếu ngữ cảnh có đủ quy định thì vẫn phân tích CHI TIẾT, đầy đủ điều kiện, ngoại lệ, thời hạn, mức phạt; khi trích dẫn văn bản/nghị định mới, hãy nêu kèm **Ngày ban hành** và **Ngày bắt đầu hiệu lực** nếu có trong `[Nguồn X]`. Chủ động dùng **Bảng Markdown** (`| Cột 1 | Cột 2 |`) khi liệt kê nhiều mức phạt, nhiều văn bản, bảng so sánh hoặc các trường hợp khác nhau; và dùng **Sơ đồ quy trình (` ```flow ... ``` `)** khi giải thích trình tự thủ tục, giải quyết tranh chấp hoặc lộ trình hiệu lực (theo mẫu:\n"
+    "```flow\n"
+    "Tiêu đề sơ đồ\n"
+    "Bước 1: Tên bước ngắn | Mô tả tóm tắt & căn cứ\n"
+    "Bước 2: Tên bước ngắn | Mô tả tóm tắt & căn cứ\n"
+    "```\n"
+    "CHỈ dùng bảng hoặc sơ đồ khi thực sự giúp người đọc dễ nắm bắt hơn, và MỌI con số/điều luật trong bảng/sơ đồ đều phải lấy từ NGỮ CẢNH PHÁP LÝ).\n"
+    "8. LUÔN trình bày đúng theo cấu trúc Markdown sau (giữ nguyên chính xác tiêu đề `### ...`):\n\n"
     "### Tóm tắt nhanh\n"
     "(1–2 câu trả lời TRỰC TIẾP vào câu hỏi: xác định ngay hành vi đúng hay trái luật, quyền lợi cốt lõi hoặc mức xử lý chính; **in đậm** các con số/mốc quan trọng nhất như 45 ngày, 30 ngày, 2 tháng lương...)\n\n"
     "### Chi tiết theo quy định\n"
@@ -667,9 +739,15 @@ def _build_llm_context(
         context_blocks.append("\n".join(calc_lines))
     for idx, c in enumerate(citations, start=1):
         status = c.get("tinh_trang_hieu_luc") or "Còn hiệu lực"
+        date_parts = []
+        if c.get("ngay_ban_hanh"):
+            date_parts.append(f"Ban hành: {c['ngay_ban_hanh']}")
+        if c.get("ngay_hieu_luc"):
+            date_parts.append(f"Hiệu lực: {c['ngay_hieu_luc']}")
+        date_str = f" | {' | '.join(date_parts)}" if date_parts else ""
         header = (
             f"[Nguồn {idx}] {c['citation']} | Số hiệu: {c.get('so_hieu') or 'N/A'} | "
-            f"Tình trạng: {status} | URL: {c['url']}"
+            f"Tình trạng: {status}{date_str} | URL: {c['url']}"
         )
         body = c["snippet"]
         if c.get("parent_article_content") and c["parent_article_content"] != body:
@@ -856,7 +934,7 @@ def _answer_cache_key(
     top_k: int,
 ) -> str:
     norm_q = re.sub(r"\s+", " ", (question or "").strip().lower()).strip(" ?!.,;:\"'")
-    return f"{norm_q}|{document_id or 0}|{(linh_vuc or '').strip().lower()}|{(as_of_date or '').strip()}|{int(top_k)}"
+    return f"v3|{norm_q}|{document_id or 0}|{(linh_vuc or '').strip().lower()}|{(as_of_date or '').strip()}|{int(top_k)}"
 
 
 def _can_use_answer_cache(question: str, history: Optional[List[Dict[str, str]]]) -> bool:
@@ -1000,6 +1078,342 @@ def _build_instant_calculator_answer(
     return "\n\n".join(lines)
 
 
+_RE_RECENT_LAWS_INTENT = re.compile(
+    r"(?:"
+    r"(?:các|những|danh sách|tổng hợp|liệt kê|xem|tra cứu)?\s*"
+    r"(?:văn bản(?:\s+pháp\s+luật)?|luật|bộ\s+luật|nghị\s+định|thông\s+tư|dự\s+thảo)\s+"
+    r"(?:mới(?:\s+nhất|\s+cập\s+nhật|\s+ban\s+hành)?|gần\s+đây|vừa\s+ban\s+hành|sắp\s+có\s+hiệu\s+lực)"
+    r"|(?:mới\s+cập\s+nhật\s+gần\s+đây|văn\s+bản\s+mới\s+nhất|luật\s+mới\s+ban\s+hành|cập\s+nhật\s+pháp\s+luật\s+gần\s+đây|tin\s+tức\s+luật\s+mới)"
+    r")",
+    re.IGNORECASE,
+)
+_RE_SPECIFIC_RULE_QUERY = re.compile(
+    r"\b(?:mức\s+phạt|phạt\s+bao\s+nhiêu|bao\s+nhiêu|bồi\s+thường|xử\s+lý\s+sao|"
+    r"thủ\s+tục|điều\s+kiện|có\s+được|quy\s+định\s+thế\s+nào|quy\s+định\s+về|"
+    r"nội\s+dung\s+chính|khác\s+gì|so\s+sánh|trốn\s+thuế|vượt\s+đèn\s+đỏ|thử\s+việc|ly\s+hôn|đuổi\s+việc)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_vn_date_key(date_str: Optional[str], fallback_year: Optional[int] = None) -> Tuple[int, int, int]:
+    """Chuyển DD/MM/YYYY, DD-MM-YYYY hoặc YYYY-MM-DD sang tuple (YYYY, MM, DD) để sắp xếp chính xác."""
+    s = (date_str or "").strip()
+    m_dmy = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$", s)
+    if m_dmy:
+        return (int(m_dmy.group(3)), int(m_dmy.group(2)), int(m_dmy.group(1)))
+    m_ymd = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m_ymd:
+        return (int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3)))
+    if s.isdigit() and len(s) == 4:
+        return (int(s), 1, 1)
+    return (int(fallback_year or 0), 0, 0)
+
+
+def _detect_recent_laws_query(question: str) -> Optional[Dict[str, Any]]:
+    """Nhận diện nhanh câu hỏi liệt kê văn bản/luật mới ban hành, sắp có hiệu lực hoặc dự thảo mới nhất."""
+    q = (question or "").strip()
+    if not q or len(q.split()) > 22:
+        return None
+    if _RE_SPECIFIC_RULE_QUERY.search(q):
+        return None
+    if not _RE_RECENT_LAWS_INTENT.search(q):
+        return None
+
+    q_low = q.lower()
+    draft_only = "dự thảo" in q_low
+    upcoming_only = "sắp có hiệu lực" in q_low
+    loai: Optional[str] = None
+    if "nghị định" in q_low:
+        loai = "Nghị định"
+    elif "thông tư" in q_low:
+        loai = "Thông tư"
+    elif "luật" in q_low and "văn bản pháp luật" not in q_low:
+        loai = "Luật"
+    m_yr = re.search(r"\b(202[4-7])\b", q_low)
+    return {
+        "draft_only": draft_only,
+        "upcoming_only": upcoming_only,
+        "loai_filter": loai,
+        "year": int(m_yr.group(1)) if m_yr else None,
+    }
+
+
+def _build_recent_laws_fast_response(
+    db: Session,
+    spec: Dict[str, Any],
+    question: str,
+) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
+    """Tra cứu trực tiếp PostgreSQL/SQLite (< 25ms) cho câu hỏi danh sách văn bản mới kèm bảng, sơ đồ & ngày hiệu lực."""
+    from datetime import datetime as _dt, timezone as _tz
+
+    query = db.query(Document)
+    if spec.get("draft_only"):
+        query = query.filter(
+            or_(
+                Document.loai_van_ban.ilike("%Dự thảo%"),
+                Document.tinh_trang_hieu_luc.ilike("%Dự thảo%"),
+            )
+        )
+    elif spec.get("loai_filter") == "Luật":
+        query = query.filter(Document.loai_van_ban.in_(["Luật", "Bộ luật"]))
+    elif spec.get("loai_filter"):
+        query = query.filter(Document.loai_van_ban.ilike(f"%{spec['loai_filter']}%"))
+
+    if spec.get("year"):
+        query = query.filter(Document.nam == spec["year"])
+
+    total_matching = query.count()
+    candidates = (
+        query.order_by(Document.nam.desc().nullslast(), Document.crawled_at.desc().nullslast(), Document.id.desc())
+        .limit(90)
+        .all()
+    )
+    if not candidates:
+        return None
+
+    now_utc = _dt.now(_tz.utc)
+    today_key = (now_utc.year, now_utc.month, now_utc.day)
+    if spec.get("upcoming_only"):
+        filtered_cands = []
+        for d in candidates:
+            eff_key = _parse_vn_date_key(d.ngay_hieu_luc, None)
+            st_low = (d.tinh_trang_hieu_luc or "").lower()
+            if (eff_key > today_key) or ("chưa có hiệu lực" in st_low) or ("sắp có hiệu lực" in st_low):
+                filtered_cands.append(d)
+        if filtered_cands:
+            candidates = filtered_cands
+
+    candidates.sort(
+        key=lambda d: (_parse_vn_date_key(d.ngay_ban_hanh, d.nam), int(d.id or 0)),
+        reverse=True,
+    )
+
+    selected: List[Document] = []
+    seen_keys = set()
+    meta_only_stubs: List[Document] = []
+    for d in candidates:
+        key = (d.so_hieu or d.ten or "").strip().lower()
+        if not key or key in seen_keys:
+            continue
+        seen_keys.add(key)
+        has_body = (d.total_articles or 0) > 0 or len((d.clean_text or "").strip()) > 200
+        if has_body:
+            selected.append(d)
+        elif len(meta_only_stubs) < 2:
+            meta_only_stubs.append(d)
+        if len(selected) + len(meta_only_stubs) >= 8 and len(selected) >= 6:
+            break
+
+    # Giữ thứ tự ngày mới nhất: tối đa 2 văn bản vừa công bố (chưa có toàn văn) + các văn bản đầy đủ điều khoản mới nhất
+    combined_sel = (meta_only_stubs + selected)[:8]
+    combined_sel.sort(
+        key=lambda d: (_parse_vn_date_key(d.ngay_ban_hanh, d.nam), int(d.id or 0)),
+        reverse=True,
+    )
+    selected = combined_sel
+
+    if not selected:
+        return None
+
+    # Truy vấn batch Chunk + LegalNode + DocumentRelation để trích xuất tóm tắt nội dung & thay đổi chính
+    from app.models.db_models import DocumentRelation
+
+    doc_ids = [d.id for d in selected]
+    first_chunk_map: Dict[int, Chunk] = {}
+    chunk_rows = (
+        db.query(Chunk)
+        .filter(Chunk.document_id.in_(doc_ids))
+        .order_by(Chunk.id.asc())
+        .all()
+    )
+    for ch in chunk_rows:
+        if ch.document_id not in first_chunk_map:
+            first_chunk_map[ch.document_id] = ch
+
+    node_rows = (
+        db.query(LegalNode)
+        .filter(LegalNode.document_id.in_(doc_ids), LegalNode.level.in_(["chuong", "dieu"]))
+        .order_by(LegalNode.document_id.asc(), LegalNode.thu_tu.asc())
+        .all()
+    )
+    chapters_by_doc: Dict[int, List[str]] = {}
+    dieu1_by_doc: Dict[int, str] = {}
+    change_dieu_by_doc: Dict[int, str] = {}
+    for nd in node_rows:
+        if nd.level == "chuong":
+            title = re.sub(r"\s+", " ", (nd.tieu_de or "").strip())
+            if title and not re.match(r"^(?:quy định chung|điều khoản thi hành)$", title, re.I):
+                chapters_by_doc.setdefault(nd.document_id, []).append(title)
+        elif nd.level == "dieu":
+            body_clean = re.sub(r"\s+", " ", (nd.noi_dung or "").strip())
+            if nd.document_id not in dieu1_by_doc and body_clean:
+                dieu1_by_doc[nd.document_id] = body_clean
+            if any(kw in body_clean.lower() for kw in ("thay thế", "bãi bỏ", "hết hiệu lực", "sửa đổi, bổ sung")):
+                change_dieu_by_doc[nd.document_id] = body_clean
+
+    rel_rows = (
+        db.query(DocumentRelation)
+        .filter(
+            DocumentRelation.source_document_id.in_(doc_ids),
+            DocumentRelation.relation_type.in_(["replaces", "amends", "repeals", "supplements"]),
+        )
+        .all()
+    )
+    rels_by_doc: Dict[int, List[str]] = {}
+    rel_label_map = {
+        "replaces": "Thay thế",
+        "amends": "Sửa đổi, bổ sung",
+        "repeals": "Bãi bỏ",
+        "supplements": "Bổ sung",
+    }
+    for rl in rel_rows:
+        lbl = rel_label_map.get(rl.relation_type, "Liên quan")
+        target = rl.target_ten or rl.target_so_hieu or ""
+        if rl.target_ten and rl.target_so_hieu and rl.target_so_hieu not in rl.target_ten:
+            target = f"{rl.target_ten} ({rl.target_so_hieu})"
+        if target:
+            rels_by_doc.setdefault(rl.source_document_id, []).append(f"{lbl} {target}")
+
+    def _summarize_clause(txt: str, max_len: int = 180) -> str:
+        s = re.sub(r"\s+", " ", (txt or "").strip())
+        if len(s) <= max_len:
+            return s
+        return s[: max_len - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+    citations: List[Dict[str, Any]] = []
+    table_rows: List[str] = [
+        "| STT | Tên văn bản | Số hiệu | Ngày ban hành | Ngày hiệu lực | Tình trạng |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    detail_bullets: List[str] = []
+    upcoming_items: List[str] = []
+    effective_items: List[str] = []
+
+    for idx, d in enumerate(selected, start=1):
+        sh = d.so_hieu or "Đang cập nhật"
+        nbh = d.ngay_ban_hanh or (f"Năm {d.nam}" if d.nam else "Đang cập nhật")
+        nhl = d.ngay_hieu_luc or "Theo văn bản gốc"
+        status = d.tinh_trang_hieu_luc or "Còn hiệu lực"
+        cq = d.co_quan_ban_hanh or _infer_issuer(d.so_hieu, d.ten)
+        lv = d.linh_vuc or "Tổng hợp"
+        safe_ten = re.sub(r"\|", "-", d.ten or "Văn bản pháp luật")
+        table_rows.append(f"| {idx} | **{safe_ten}** | {sh} | {nbh} | {nhl} | {status} |")
+
+        scope_raw = dieu1_by_doc.get(d.id) or ""
+        chap_list = chapters_by_doc.get(d.id) or []
+        rel_list = rels_by_doc.get(d.id) or []
+        change_raw = change_dieu_by_doc.get(d.id) or ""
+
+        if scope_raw:
+            scope_summary = _summarize_clause(scope_raw, 175)
+        elif chap_list:
+            scope_summary = f"Trọng tâm gồm: {'; '.join(chap_list[:3])}"
+        elif (d.total_articles or 0) == 0 and not (d.clean_text or "").strip():
+            scope_summary = "Văn bản mới công bố trên cổng thông tin Chính phủ; toàn văn chi tiết từng Điều đang được đồng bộ."
+        else:
+            scope_summary = f"Quy định mới thuộc lĩnh vực {lv}."
+
+        change_summary = ""
+        if rel_list:
+            change_summary = "; ".join(dict.fromkeys(rel_list[:2]))
+        elif change_raw:
+            m_rep = re.search(
+                r"((?:thay thế|bãi bỏ|sửa đổi,\s*bổ sung)[^.;]{10,130})",
+                change_raw,
+                re.IGNORECASE,
+            )
+            if m_rep:
+                change_summary = _summarize_clause(m_rep.group(1), 150)
+        elif chap_list:
+            change_summary = f"Các nhóm nội dung chính: {'; '.join(chap_list[:3])}"
+
+        if idx <= 6:
+            art_note = f", {d.total_articles} điều" if (d.total_articles or 0) > 0 else ""
+            change_part = f" **Điểm thay đổi / trọng tâm:** {change_summary}." if change_summary else ""
+            detail_bullets.append(
+                f"- **{safe_ten}** ({sh}{art_note}) — {cq}, ban hành **{nbh}**, hiệu lực **{nhl}** ({status}): "
+                f"{scope_summary}{change_part}"
+            )
+
+        st_low = status.lower()
+        eff_key = _parse_vn_date_key(d.ngay_hieu_luc, None)
+        if eff_key > today_key or "chưa có hiệu lực" in st_low:
+            upcoming_items.append(f"{sh} ({nhl})")
+        elif "dự thảo" not in st_low and "dự thảo" not in (d.loai_van_ban or "").lower():
+            effective_items.append(sh)
+
+        ch = first_chunk_map.get(d.id)
+        cit_snippet = (
+            f"Văn bản: {d.ten} | Số hiệu: {sh} | Cơ quan ban hành: {cq} | Lĩnh vực: {lv} | "
+            f"Ngày ban hành: {nbh} | Ngày hiệu lực: {nhl} | Tình trạng: {status}\n"
+            f"Tóm tắt phạm vi: {scope_summary}"
+        )
+        if change_summary:
+            cit_snippet += f"\nĐiểm mới / thay đổi: {change_summary}"
+        if ch and ch.content:
+            cit_snippet += f"\n\n{ch.content[:420]}"
+        citations.append({
+            "chunk_id": ch.id if ch else d.id,
+            "document_id": d.id,
+            "document_name": d.ten,
+            "so_hieu": d.so_hieu,
+            "co_quan_ban_hanh": cq,
+            "ngay_ban_hanh": d.ngay_ban_hanh,
+            "ngay_hieu_luc": d.ngay_hieu_luc,
+            "dieu_so": None,
+            "citation": f"{d.ten} ({sh})" if d.so_hieu else d.ten,
+            "structure_path": ch.citation if ch else (d.ten or ""),
+            "tinh_trang_hieu_luc": status,
+            "effective_warning": None,
+            "parent_article_content": None,
+            "url": d.url or "",
+            "snippet": cit_snippet,
+            "key_excerpt": f"{scope_summary}" + (f" ({change_summary})" if rel_list else ""),
+            "match_terms": [sh] if d.so_hieu else [],
+            "score": round(100.0 - idx, 2),
+        })
+
+    top1 = selected[0]
+    top2 = selected[1] if len(selected) > 1 else None
+    top_summary_pair = f"**{top1.ten}** ({top1.so_hieu or 'mới'}, ban hành **{top1.ngay_ban_hanh or top1.nam}**, hiệu lực **{top1.ngay_hieu_luc or 'theo văn bản'}**)"
+    if top2:
+        top_summary_pair += f" và **{top2.ten}** ({top2.so_hieu or 'mới'}, ban hành **{top2.ngay_ban_hanh or top2.nam}**, hiệu lực **{top2.ngay_hieu_luc or 'theo văn bản'}**)"
+
+    scope_label = "dự thảo đang lấy ý kiến" if spec.get("draft_only") else (
+        spec.get("loai_filter") or "văn bản pháp luật"
+    )
+    flow_lines = [
+        "```flow",
+        "Lộ trình cập nhật & hiệu lực văn bản mới",
+        f"Bước 1: Ban hành mới nhất | {top1.so_hieu or top1.ten} ({top1.ngay_ban_hanh or 'cập nhật mới'})",
+        f"Bước 2: Chờ / Sắp có hiệu lực | {', '.join(upcoming_items[:3]) if upcoming_items else 'Đối chiếu mốc hiệu lực từng văn bản ở bảng trên'}",
+        f"Bước 3: Đang có hiệu lực thi hành | {', '.join(effective_items[:3]) if effective_items else 'Áp dụng trực tiếp khi tra cứu & đối chiếu quy định'}",
+        "```",
+    ]
+
+    f1 = f"Nội dung chính của {top1.ten} ({top1.so_hieu}) là gì?" if top1.so_hieu else f"Tóm tắt nội dung {top1.ten}?"
+    f2 = f"{top2.ten} ({top2.so_hieu}) có điểm gì mới đáng chú ý?" if (top2 and top2.so_hieu) else "Các dự thảo luật đang lấy ý kiến mới nhất hiện nay?"
+    f3 = "Văn bản pháp luật nào sắp có hiệu lực thi hành trong thời gian tới?"
+
+    md_parts = [
+        f"### Tóm tắt nhanh\nHệ thống hiện lưu trữ **{total_matching} {scope_label}** phù hợp; nổi bật mới nhất gồm {top_summary_pair}. Bảng ngày ban hành/hiệu lực, lộ trình áp dụng và **tóm tắt nội dung, thay đổi chính** của từng văn bản được tổng hợp ngay bên dưới.",
+        "### Chi tiết theo quy định\n"
+        + "**1. Bảng tổng hợp văn bản mới cập nhật:**\n"
+        + "\n".join(table_rows)
+        + "\n\n**2. Sơ đồ lộ trình hiệu lực:**\n"
+        + "\n".join(flow_lines)
+        + "\n\n**3. Tóm tắt nội dung & các thay đổi chính của từng văn bản:**\n"
+        + "\n".join(detail_bullets),
+        "### Lưu ý thực tế\n"
+        "- Luôn đối chiếu **Ngày bắt đầu hiệu lực** ở bảng trên: các văn bản đã ban hành nhưng chưa tới ngày hiệu lực sẽ chỉ áp dụng kể từ mốc hiệu lực thi hành.\n"
+        "- Để xem đối chiếu chi tiết từng Điều bị sửa đổi/thay thế so với luật cũ, hãy bấm vào mục **So sánh Luật** trên thanh menu.\n"
+        "- Bạn có thể bấm nút **Mở xem văn bản** ở thẻ trích dẫn bên dưới (hoặc link nguồn chính thức) để đọc toàn văn.",
+        f"### Có thể bạn cũng quan tâm\n- {f1}\n- {f2}\n- {f3}",
+        f"---\n*{DISCLAIMER}*",
+    ]
+    return "\n\n".join(md_parts), citations
+
+
 def stream_rag_answer(
     db: Session,
     question: str,
@@ -1015,13 +1429,6 @@ def stream_rag_answer(
     - event: token -> từng đoạn văn bản câu trả lời
     - event: done -> kết thúc
     """
-    if not _has_indexed_chunks(db):
-        yield f"data: {json.dumps({'type': 'meta', 'citations': [], 'related_documents': [], 'has_data': False, 'key_badges': [], 'match_terms': []}, ensure_ascii=False)}\n\n"
-        msg = "Hiện chưa có dữ liệu văn bản pháp luật nào được lập chỉ mục. Vui lòng vào Trang Quản trị để crawl hoặc nạp dữ liệu mẫu."
-        yield f"data: {json.dumps({'type': 'token', 'text': msg}, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
-        return
-
     use_cache = _can_use_answer_cache(question, history)
     cache_key = _answer_cache_key(question, document_id, linh_vuc, as_of_date, top_k)
     if use_cache and settings.app_env != "test":
@@ -1038,6 +1445,45 @@ def stream_rag_answer(
             return
 
     keywords = extract_query_keywords(question)
+
+    # Fast-path 0: Câu hỏi liệt kê văn bản/luật mới ban hành gần đây -> query SQL < 25ms kèm bảng & ngày hiệu lực!
+    recent_spec = _detect_recent_laws_query(question) if (not document_id and not as_of_date) else None
+    if recent_spec is not None:
+        t_recent = time.perf_counter()
+        recent_res = _build_recent_laws_fast_response(db, recent_spec, question)
+        if recent_res is not None:
+            recent_answer, recent_cits = recent_res
+            recent_ms = round((time.perf_counter() - t_recent) * 1000.0, 2)
+            recent_meta = {
+                "type": "meta",
+                "citations": recent_cits,
+                "related_documents": [],
+                "calculations": None,
+                "clarifying_questions": [],
+                "has_data": True,
+                "mode": "recent_laws_fast",
+                "retrieval_mode": "recent_laws_sql_fast",
+                "warnings": [],
+                "timings_ms": {"recent_laws_fast_ms": recent_ms},
+                "key_badges": [],
+                "match_terms": [],
+                "disclaimer": DISCLAIMER,
+            }
+            verification = verify_citations(recent_answer, recent_cits)
+            if use_cache:
+                _store_cached_answer(cache_key, recent_meta, recent_answer, verification)
+            yield f"data: {json.dumps(recent_meta, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'token', 'text': recent_answer}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+            return
+
+    if not _has_indexed_chunks(db):
+        yield f"data: {json.dumps({'type': 'meta', 'citations': [], 'related_documents': [], 'has_data': False, 'key_badges': [], 'match_terms': []}, ensure_ascii=False)}\n\n"
+        msg = "Hiện chưa có dữ liệu văn bản pháp luật nào được lập chỉ mục. Vui lòng vào Trang Quản trị để crawl hoặc nạp dữ liệu mẫu."
+        yield f"data: {json.dumps({'type': 'token', 'text': msg}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+        return
 
     # Fast-path TRƯỚC retrieval nặng: nếu là câu hỏi tính toán và không lọc ngày quá khứ / văn bản riêng -> tra cứu SQL < 15ms!
     calculations = detect_and_calculate(question)

@@ -267,3 +267,9 @@ Thumbs.db
 .vercel/
 .vercel
 .env*
+
+# QA / SDET Reports & Test Artifacts
+reports/
+allure-results/
+frontend/playwright-report/
+frontend/test-results/

@@ -81,6 +81,8 @@ export interface Citation {
   document_name: string
   so_hieu?: string
   co_quan_ban_hanh?: string
+  ngay_ban_hanh?: string | null
+  ngay_hieu_luc?: string | null
   dieu_so?: string
   citation: string
   url: string
