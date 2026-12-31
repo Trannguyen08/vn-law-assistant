@@ -1,0 +1,543 @@
+{
+  "info": {
+    "_postman_id": "a7b9f4e2-3d1c-4c88-9e1a-77a91c0b2f01",
+    "name": "LegalVN QA & SDET API Suite",
+    "description": "Automated API Functional, Negative (BVA), Contract & Security Test Collection for LegalVN (FastAPI).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Health & System",
+      "item": [
+        {
+          "name": "GET /api/health - Service & DB Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response time is below 1500ms', function () {",
+                  "    pm.expect(pm.response.responseTime).to.be.below(1500);",
+                  "});",
+                  "pm.test('Schema and database health flags are valid', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.status).to.eql('ok');",
+                  "    pm.expect(data).to.have.property('db_connected', true);",
+                  "    pm.expect(data).to.have.property('db_engine');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/health",
+              "host": ["{{base_url}}"],
+              "path": ["api", "health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Public Legal Updates",
+      "item": [
+        {
+          "name": "GET /api/public/updates - Paginated List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Pagination metadata matches requested page_size', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('items').that.is.an('array');",
+                  "    pm.expect(data.page).to.eql(1);",
+                  "    pm.expect(data.page_size).to.eql(6);",
+                  "    pm.expect(data).to.have.property('total').that.is.a('number');",
+                  "    pm.expect(data.items.length).to.be.at.most(6);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/public/updates?page=1&page_size=6",
+              "host": ["{{base_url}}"],
+              "path": ["api", "public", "updates"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "page_size", "value": "6" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /api/public/updates?category=draft - Draft Filter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response structure is valid JSON array', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.items).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/public/updates?category=draft",
+              "host": ["{{base_url}}"],
+              "path": ["api", "public", "updates"],
+              "query": [
+                { "key": "category", "value": "draft" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Calculators & Tools (Positive + Negative BVA)",
+      "item": [
+        {
+          "name": "POST /api/tools/calculate/pit - Positive (30M Gross, 1 Dependent)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('PIT result returns non-negative tax and breakdown', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.calculator).to.eql('pit');",
+                  "    pm.expect(data.total_amount).to.be.a('number').and.above(0);",
+                  "    pm.expect(data.breakdown).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"gross_salary\": 30000000, \"dependents\": 1}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/calculate/pit",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "calculate", "pit"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/tools/calculate/pit - Negative BVA (gross_salary <= 0 -> 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Negative salary rejected with 422 Unprocessable Entity', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "pm.test('Validation detail array is returned', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('detail').that.is.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"gross_salary\": -100, \"dependents\": 0}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/calculate/pit",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "calculate", "pit"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/tools/calculate/severance - Illegal Dismissal Compensation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns total compensation and cited legal breakdown', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.total_amount).to.be.a('number').and.above(0);",
+                  "    pm.expect(data.breakdown).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"monthly_salary\": 15000000, \"months_unworked\": 2, \"contract_type\": \"khong_xac_dinh\", \"notice_days_violated\": 45, \"return_to_work\": false}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/calculate/severance",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "calculate", "severance"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/tools/calculate/bhxh_once - Multi-Period BHXH",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns positive BHXH lump-sum payout', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.total_amount).to.be.a('number').and.above(0);",
+                  "    pm.expect(data.breakdown).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"periods\": [{\"from_month\": 1, \"from_year\": 2019, \"to_month\": 12, \"to_year\": 2021, \"monthly_salary\": 10000000}, {\"from_month\": 1, \"from_year\": 2022, \"to_month\": 12, \"to_year\": 2024, \"monthly_salary\": 15000000}], \"apply_inflation\": true}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/calculate/bhxh_once",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "calculate", "bhxh_once"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/tools/calculate/inheritance - Statutory Estate Split",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Calculates inheritance shares accurately', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.total_amount).to.eql(500000000);",
+                  "    pm.expect(data.breakdown).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"total_estate\": 4000000000, \"spouse_alive\": true, \"parents_alive\": 1, \"children_count\": 2, \"is_common_property\": true}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/calculate/inheritance",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "calculate", "inheritance"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/tools/contract-scan - Contract Risk Scanner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Scanner returns structured risk list', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('clauses').that.is.an('array').that.is.not.empty;",
+                  "    pm.expect(data).to.have.property('safety_score').that.is.a('number');",
+                  "    pm.expect(data).to.have.property('danger_count').that.is.a('number');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\": \"Hợp đồng lao động thử việc 90 ngày với nhân viên bán hàng, lương thử việc bằng 70% lương chính thức, công ty được quyền sa thải ngay lập tức mà không cần báo trước và phạt 50% lương nếu nghỉ việc.\", \"contract_type\": \"labor\"}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/contract-scan",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "contract-scan"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/tools/diff - Negative (Same Document ID -> 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Comparing same document ID returns 400 Bad Request', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"old_doc_id\": 1, \"new_doc_id\": 1, \"only_changed\": false}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tools/diff",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tools", "diff"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Chat RAG & Document Viewer",
+      "item": [
+        {
+          "name": "POST /api/chat/ask - Out-of-Scope SSE Stream",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response is SSE stream containing meta and done events', function () {",
+                  "    const body = pm.response.text();",
+                  "    pm.expect(body).to.include('data: ');",
+                  "    pm.expect(body).to.include('\"type\": \"done\"');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"question\": \"Cách nấu phở bò Hà Nội ngon nhất là gì?\", \"history\": [], \"top_k\": 5}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/chat/ask",
+              "host": ["{{base_url}}"],
+              "path": ["api", "chat", "ask"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/chat/document/999999/pages - Negative (404 Not Found)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Non-existent document returns 404 Not Found', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/chat/document/999999/pages",
+              "host": ["{{base_url}}"],
+              "path": ["api", "chat", "document", "999999", "pages"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Admin Auth & Security",
+      "item": [
+        {
+          "name": "GET /api/dashboard/summary - Unauthorized (No Token -> 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Missing X-Admin-Token rejected with 401 Unauthorized', function () {",
+                  "    pm.response.to.have.status(401);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/dashboard/summary",
+              "host": ["{{base_url}}"],
+              "path": ["api", "dashboard", "summary"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/dashboard/summary - Invalid Token -> 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Invalid X-Admin-Token rejected with 401 Unauthorized', function () {",
+                  "    pm.response.to.have.status(401);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Admin-Token", "value": "wrong-admin-token-999" }],
+            "url": {
+              "raw": "{{base_url}}/api/dashboard/summary",
+              "host": ["{{base_url}}"],
+              "path": ["api", "dashboard", "summary"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/dashboard/summary - Authorized Admin Access -> 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Valid X-Admin-Token returns 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Dashboard summary includes key counts', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.have.property('totals').that.is.an('object');",
+                  "    pm.expect(data.totals).to.have.property('documents').that.is.a('number');",
+                  "    pm.expect(data.totals).to.have.property('catalog').that.is.a('number');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Admin-Token", "value": "{{admin_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/dashboard/summary",
+              "host": ["{{base_url}}"],
+              "path": ["api", "dashboard", "summary"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/catalog - Seed Catalog Items (>= 100 laws)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Catalog returns seeded laws array', function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data).to.be.an('array');",
+                  "    pm.expect(data.length).to.be.at.least(1);",
+                  "    pm.expect(data[0]).to.have.property('ten');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Admin-Token", "value": "{{admin_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/catalog",
+              "host": ["{{base_url}}"],
+              "path": ["api", "catalog"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

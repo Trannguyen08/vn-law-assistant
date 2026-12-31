@@ -219,29 +219,44 @@ $env:PYTHONPATH = "backend"
 
 ---
 
-## 7. Chạy Kiểm thử & Benchmark
+## 7. Kiểm thử tự động (QA / SDET Suites) & Benchmark
 
-### Unit & API Tests (`pytest` + Frontend TypeScript/Vite)
+### 1. Backend Unit & API Tests (`pytest` + Coverage + HTML + Allure)
 ```powershell
-# Backend test suite (loại trừ test crawl mạng trực tiếp)
 $env:PYTHONPATH = "backend"
 $env:APP_ENV = "test"
 $env:DB_ENGINE = "sqlite"
-.\backend\.venv\Scripts\python.exe -m pytest backend/tests -k "not live_crawl" -v
-
-# Frontend type-check & production build
-cd frontend
-npm run build
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests -k "not live_crawl" `
+  --cov=app --cov-report=term-missing --cov-report=html:reports/htmlcov `
+  --html=reports/pytest-report.html --self-contained-html `
+  --alluredir=reports/allure-results -v
 ```
 
-### Benchmark AI/ML (tái lập số liệu ở Mục 1)
+### 2. UI E2E Automation (`Playwright TypeScript + Page Object Model`)
+```powershell
+cd frontend
+npm run test:e2e          # Chạy toàn bộ E2E specs (Calculators BVA, Chat RAG, Admin Auth)
+npm run test:e2e:report   # Mở Playwright HTML Report + Trace viewer
+npm run build             # Kiểm tra TypeScript & Vite production build
+```
+
+### 3. API Automation (`Postman + Newman CLI`)
+```bash
+npx --yes newman run tests/postman/LegalVN.postman_collection.json \
+  -e tests/postman/LegalVN.local.postman_environment.json \
+  --reporters "cli,junit" --reporter-junit-export reports/newman-junit.xml
+```
+
+### 4. Performance & SLA Thresholds (`k6`)
+```bash
+k6 run -e SCENARIO=smoke -e BASE_URL=http://127.0.0.1:8000 tests/performance/k6_load_test.js
+k6 run -e SCENARIO=load  -e BASE_URL=http://127.0.0.1:8000 tests/performance/k6_load_test.js
+```
+
+### 5. Benchmark AI/ML (tái lập số liệu ở Mục 1)
 ```powershell
 $env:PYTHONPATH = "backend"
-
-# Đánh giá Grounding, Hallucination Verifier & Legal Calculators
 .\backend\.venv\Scripts\python.exe eval/run_generation_eval.py
-
-# Benchmark hiệu năng tổng thể (TTFB, cache, calculator, RAG)
 .\backend\.venv\Scripts\python.exe eval/run_performance_benchmark.py
 ```
 
