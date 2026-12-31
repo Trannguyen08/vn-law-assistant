@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ from app.retrieval.citation_verifier import verify_citations
 from app.retrieval.clarifier import detect_clarifying_questions
 from app.retrieval.config import get_retrieval_config
 from app.retrieval.legal_calculators import detect_and_calculate
+from app.retrieval.oos_gate import is_low_confidence_retrieval, predict_oos_pre_retrieval
 
 logger = logging.getLogger(__name__)
 
@@ -314,13 +316,14 @@ def retrieve_citations_with_meta(
     as_of_date: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Truy xuất các đoạn luật liên quan theo cấu hình `semantic` hoặc `legacy` (giữ code cũ để rollback)."""
-    if _is_obviously_out_of_scope(question):
+    is_oos_pre, _p_legal, oos_reason = predict_oos_pre_retrieval(question)
+    if _is_obviously_out_of_scope(question) or is_oos_pre:
         return [], {
             "retrieval_mode": "out_of_scope_guard",
-            "query_info": {"original_question": question},
+            "query_info": {"original_question": question, "oos_reason": oos_reason},
             "warnings": [],
             "related_documents": [],
-            "timings_ms": {"total_retrieval_ms": 0.1},
+            "timings_ms": {"total_retrieval_ms": 0.2},
         }
     rcfg = get_retrieval_config()
     keywords = extract_query_keywords(question)
@@ -356,6 +359,16 @@ def retrieve_citations_with_meta(
                 if filtered:
                     citations = filtered
             _enrich_citations_with_doc_meta(db, citations)
+            low_conf, low_reason = is_low_confidence_retrieval(question, citations, keywords)
+            if low_conf and not document_id:
+                logger.info("Post-retrieval OOS Gate chặn câu hỏi ngoài phạm vi (%s): '%s'", low_reason, question[:60])
+                return [], {
+                    "retrieval_mode": "out_of_scope_post_gate",
+                    "query_info": {**(res.get("query_info") or {}), "oos_reason": low_reason},
+                    "warnings": [],
+                    "related_documents": [],
+                    "timings_ms": res.get("timings_ms") or {},
+                }
             return citations, {
                 "retrieval_mode": "semantic",
                 "query_info": res.get("query_info") or {},
@@ -779,7 +792,9 @@ def _stream_gemini_answer(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY chưa được cấu hình")
     model = model_override or str(rcfg.llm.get("gemini_model") or settings.gemini_model or "gemini-3.1-flash-lite")
-    timeout = min(float(rcfg.llm.get("timeout_seconds", 20.0)), 22.0)
+    read_timeout = min(float(rcfg.llm.get("timeout_seconds", 14.0)), 14.0)
+    http_timeout = httpx.Timeout(connect=5.0, read=read_timeout, write=5.0, pool=5.0)
+    max_wall_sec = 18.0
     temperature = float(rcfg.llm.get("temperature", 0.1))
     max_tokens = max(int(rcfg.llm.get("max_tokens", 2048)), 1800)
 
@@ -818,9 +833,13 @@ def _stream_gemini_answer(
         "generationConfig": gen_cfg,
     }
     full_acc: List[str] = []
-    with httpx.stream("POST", url, headers=headers, json=payload, timeout=timeout) as resp:
+    t_wall_start = time.perf_counter()
+    with httpx.stream("POST", url, headers=headers, json=payload, timeout=http_timeout) as resp:
         resp.raise_for_status()
         for line in resp.iter_lines():
+            if (time.perf_counter() - t_wall_start) > max_wall_sec:
+                logger.warning("Gemini stream vượt hard deadline %.1fs -> dừng sớm để tránh timeout UI", max_wall_sec)
+                break
             if not line or not line.startswith("data:"):
                 continue
             raw = line[5:].strip()
@@ -845,7 +864,62 @@ def _stream_gemini_answer(
 _ANSWER_CACHE: Dict[str, Tuple[float, Dict[str, Any], str, Optional[Dict[str, Any]]]] = {}
 _ANSWER_CACHE_LOADED = False
 _ANSWER_CACHE_TTL_SEC = 86400.0  # 24 giờ
-_ANSWER_CACHE_MAX = 300
+_ANSWER_CACHE_MAX = 1000
+_REDIS_CLIENT: Any = None
+_REDIS_LAST_CHECK: float = 0.0
+_REDIS_AVAILABLE: bool = False
+_REDIS_KEY_PREFIX = "legalvn:rag:ans:"
+
+
+def _get_redis_client() -> Any:
+    """Kết nối lazy tới Redis (nếu được bật và online); tự động fallback RAM/JSON nếu Redis tắt."""
+    global _REDIS_CLIENT, _REDIS_LAST_CHECK, _REDIS_AVAILABLE
+    if not getattr(settings, "enable_redis_cache", True) or settings.app_env == "test":
+        return None
+    now = time.monotonic()
+    if _REDIS_CLIENT is not None and _REDIS_AVAILABLE:
+        return _REDIS_CLIENT
+    # Tránh retry ping quá dày mỗi request nếu Redis đang tắt (thử lại sau 30s)
+    if _REDIS_LAST_CHECK and (now - _REDIS_LAST_CHECK) < 30.0:
+        return None
+    _REDIS_LAST_CHECK = now
+    try:
+        import redis as _redis_lib  # type: ignore
+
+        url = (getattr(settings, "redis_url", "") or "redis://localhost:6379/0").strip()
+        client = _redis_lib.Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=0.5,
+            socket_timeout=0.5,
+        )
+        client.ping()
+        _REDIS_CLIENT = client
+        _REDIS_AVAILABLE = True
+        logger.info("Đã kết nối Redis Cache thành công (%s)", url)
+        return _REDIS_CLIENT
+    except Exception as exc:
+        _REDIS_CLIENT = None
+        _REDIS_AVAILABLE = False
+        logger.debug("Redis chưa khả dụng, dùng RAM/JSON fallback: %s", exc)
+        return None
+
+
+def get_redis_status() -> Dict[str, Any]:
+    """Trả về trạng thái kết nối Redis hiện tại."""
+    client = _get_redis_client()
+    if client is None:
+        return {"connected": False, "backend": "memory"}
+    try:
+        info = client.info("memory")
+        return {
+            "connected": True,
+            "backend": "redis",
+            "used_memory_human": info.get("used_memory_human"),
+            "dbsize": client.dbsize(),
+        }
+    except Exception:
+        return {"connected": False, "backend": "memory"}
 
 _CALC_TOOL_STATUTES: Dict[str, List[Tuple[str, List[str]]]] = {
     "personal_income_tax": [("109/2025/QH15", ["8", "9", "10"]), ("111/2013/TT-BTC", ["7", "9"])],
@@ -859,7 +933,7 @@ _CALC_TOOL_STATUTES: Dict[str, List[Tuple[str, List[str]]]] = {
 
 
 def invalidate_answer_cache() -> None:
-    """Xóa cache câu trả lời RAG khi kho văn bản vừa được cập nhật hoặc reindex."""
+    """Xóa cache câu trả lời RAG (cả Redis lẫn RAM/JSON) khi kho văn bản vừa được cập nhật hoặc reindex."""
     with _CACHE_LOCK:
         _ANSWER_CACHE.clear()
         try:
@@ -868,6 +942,14 @@ def invalidate_answer_cache() -> None:
                 p.unlink()
         except Exception:
             pass
+    rclient = _get_redis_client()
+    if rclient is not None:
+        try:
+            keys = list(rclient.scan_iter(match=f"{_REDIS_KEY_PREFIX}*", count=500))
+            if keys:
+                rclient.delete(*keys)
+        except Exception as exc:
+            logger.debug("Không xóa được key trên Redis: %s", exc)
 
 
 def _answer_cache_file() -> Path:
@@ -934,7 +1016,7 @@ def _answer_cache_key(
     top_k: int,
 ) -> str:
     norm_q = re.sub(r"\s+", " ", (question or "").strip().lower()).strip(" ?!.,;:\"'")
-    return f"v3|{norm_q}|{document_id or 0}|{(linh_vuc or '').strip().lower()}|{(as_of_date or '').strip()}|{int(top_k)}"
+    return f"v4|{norm_q}|{document_id or 0}|{(linh_vuc or '').strip().lower()}|{(as_of_date or '').strip()}|{int(top_k)}"
 
 
 def _can_use_answer_cache(question: str, history: Optional[List[Dict[str, str]]]) -> bool:
@@ -954,7 +1036,24 @@ def _can_use_answer_cache(question: str, history: Optional[List[Dict[str, str]]]
     return len(q) >= 6
 
 
+def _redis_cache_key(key: str) -> str:
+    return f"{_REDIS_KEY_PREFIX}{hashlib.sha256(key.encode('utf-8')).hexdigest()}"
+
+
 def _get_cached_answer(key: str) -> Optional[Tuple[Dict[str, Any], str, Optional[Dict[str, Any]]]]:
+    # Ưu tiên Redis L2 Cache (chia sẻ được giữa nhiều worker / restart không mất)
+    rclient = _get_redis_client()
+    if rclient is not None:
+        try:
+            raw = rclient.get(_redis_cache_key(key))
+            if raw:
+                payload = json.loads(raw)
+                meta_p = dict(payload.get("meta") or {})
+                meta_p["cache_backend"] = "redis"
+                return meta_p, str(payload.get("text") or ""), payload.get("verification")
+        except Exception as exc:
+            logger.debug("Lỗi đọc Redis cache, fallback RAM: %s", exc)
+
     now = time.monotonic()
     with _CACHE_LOCK:
         _ensure_answer_cache_loaded()
@@ -965,7 +1064,9 @@ def _get_cached_answer(key: str) -> Optional[Tuple[Dict[str, Any], str, Optional
         if (now - ts) > _ANSWER_CACHE_TTL_SEC:
             _ANSWER_CACHE.pop(key, None)
             return None
-        return dict(meta_p), ans_txt, verif
+        out_meta = dict(meta_p)
+        out_meta["cache_backend"] = "memory"
+        return out_meta, ans_txt, verif
 
 
 def _store_cached_answer(
@@ -984,6 +1085,21 @@ def _store_cached_answer(
         clean_meta["key_badges"] = []
         clean_meta["match_terms"] = []
         clean_verif = None
+
+    # Ghi lên Redis nếu sẵn sàng
+    rclient = _get_redis_client()
+    if rclient is not None:
+        try:
+            ttl = int(getattr(settings, "redis_cache_ttl_seconds", 86400) or 86400)
+            payload = {
+                "meta": clean_meta,
+                "text": ans_txt,
+                "verification": clean_verif,
+            }
+            rclient.setex(_redis_cache_key(key), ttl, json.dumps(payload, ensure_ascii=False))
+        except Exception as exc:
+            logger.debug("Lỗi ghi Redis cache: %s", exc)
+
     now = time.monotonic()
     with _CACHE_LOCK:
         _ensure_answer_cache_loaded()
@@ -1585,12 +1701,26 @@ def stream_rag_answer(
                     full_emitted = "".join(emitted_parts)
                     gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
                     logger.info("RAG generate (Gemini stream %s) xong trong %.1fms", m_name, gen_ms)
+                    if should_suppress_citations(full_emitted):
+                        yield f"data: {json.dumps({'type': 'clear_citations'}, ensure_ascii=False)}\n\n"
+                        if use_cache:
+                            _store_cached_answer(cache_key, meta_payload, full_emitted, None)
+                        yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+                        return
                     verification = verify_citations(full_emitted, citations, calculations=calculations)
                     if use_cache:
                         _store_cached_answer(cache_key, meta_payload, full_emitted, verification)
                     yield f"data: {json.dumps({'type': 'verification', 'verification': verification}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
                     return
+            except httpx.HTTPStatusError as exc:
+                sc = exc.response.status_code if exc.response is not None else 0
+                logger.warning("Gemini API (%s) HTTP %s -> chuyển nhanh sang fallback", m_name, sc)
+                if sc == 429:
+                    break
+            except httpx.TimeoutException as exc:
+                logger.warning("Gemini API (%s) timeout (%s) -> chuyển nhanh sang fallback", m_name, exc)
+                break
             except Exception as exc:
                 logger.warning("Gemini API (%s) lỗi (%s), thử model dự phòng...", m_name, exc)
 
