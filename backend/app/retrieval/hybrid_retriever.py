@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 import logging
 import math
 import pickle
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -170,6 +171,7 @@ class HybridRetriever:
         self.vector_store = FaissVectorStore(self.config)
         self._bm25: Optional[FastInvertedBM25] = None
         self._items: List[Dict[str, Any]] = []
+        self._ready_lock = threading.Lock()
 
     @property
     def _bm25_cache_path(self) -> Path:
@@ -207,13 +209,16 @@ class HybridRetriever:
                 logger.warning("Không lưu được BM25 cache: %s", exc)
 
     def ensure_ready(self, db: Session) -> None:
-        """Đảm bảo FAISS index, embedding model và BM25 pre-tokenized đã nạp sẵn vào RAM."""
-        self.vector_store.ensure_loaded(db)
-        if bool(self.config.hybrid.get("enable_vector", True)):
-            self.vector_store._load_model()
+        """Đảm bảo FAISS index, embedding model và BM25 pre-tokenized đã nạp sẵn vào RAM (thread-safe)."""
         if self._bm25 is not None and len(self._items) == len(self.vector_store.items):
             return
-        self._refresh_bm25_from_store(use_cache=True)
+        with self._ready_lock:
+            self.vector_store.ensure_loaded(db)
+            if bool(self.config.hybrid.get("enable_vector", True)):
+                self.vector_store._load_model()
+            if self._bm25 is not None and len(self._items) == len(self.vector_store.items):
+                return
+            self._refresh_bm25_from_store(use_cache=True)
 
     def sync_documents(self, db: Session, document_ids: List[int]) -> Dict[str, Any]:
         """Cập nhật tăng dần FAISS + làm mới BM25 cho các văn bản mới crawl."""

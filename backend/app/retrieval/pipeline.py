@@ -99,11 +99,28 @@ def _deduplicate_by_article(hits: List[Dict[str, Any]], max_per_article: int = 3
 
 
 def _split_compound_question(question: str) -> List[str]:
-    """Tách câu hỏi ghép 2 ý độc lập (vd: 'Ly hôn thì con nhỏ ai được quyền nuôi và chia tài sản thế nào?')
-    thành 2 truy vấn con giữ chung ngữ cảnh đầu câu để đảm bảo cả 2 ý đều được truy xuất cân bằng ở mọi lĩnh vực.
+    """Tách câu hỏi ghép hoặc tình huống dài nhiều mệnh đề thành tối đa 3 truy vấn con độc lập
+    để tránh loãng ngữ nghĩa (embedding dilution) khi người dùng gộp 2-3 vấn đề pháp lý trong 1 câu.
     """
     q = (question or "").strip()
-    if len(q) < 20 or " và " not in q.lower():
+    if len(q) < 20:
+        return []
+
+    words = q.split()
+    # 1. Tình huống dài nhiều câu (> 24 từ, ngăn cách bởi dấu chấm / chấm phẩy / chấm hỏi)
+    if len(words) >= 24:
+        raw_sents = [s.strip() for s in re.split(r"[.!?;]+\s+", q) if len(s.strip().split()) >= 5]
+        if len(raw_sents) >= 2:
+            # Lọc câu mở đầu mang bối cảnh + tối đa 2 câu hỏi/vấn đề chính
+            sub_qs: List[str] = []
+            # Gắn câu cuối (thường chứa câu hỏi chính) với các mệnh đề bối cảnh quan trọng
+            for sent in raw_sents:
+                if sent not in sub_qs:
+                    sub_qs.append(sent)
+            if len(sub_qs) >= 2:
+                return sub_qs[:3]
+
+    if " và " not in q.lower() and " đồng thời " not in q.lower():
         return []
     # Không tách các cụm danh từ cố định chứa 'và' (vd: 'Hôn nhân và Gia đình', 'xe máy và ô tô', 'nam và nữ', 'quyền và nghĩa vụ')
     fixed_pairs = re.compile(
@@ -114,7 +131,7 @@ def _split_compound_question(question: str) -> List[str]:
     )
     if fixed_pairs.search(q):
         return []
-    parts = re.split(r"\s+và\s+", q, maxsplit=1, flags=re.IGNORECASE)
+    parts = re.split(r"\s+(?:và|đồng thời)\s+", q, maxsplit=1, flags=re.IGNORECASE)
     if len(parts) != 2:
         return []
     left, right = parts[0].strip(), parts[1].strip()
