@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   backend-ci:
-    name: Backend (Python 3.11 + Pytest)
+    name: Backend (Python 3.11 + Pytest + Coverage + Allure)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,12 +44,31 @@ jobs:
       - name: Syntax check (compileall)
         run: python -m compileall -q backend/app backend/tests
 
-      - name: Run offline unit & API tests
+      - name: Run offline tests with Coverage, HTML & Allure reports
         env:
           PYTHONPATH: backend
           APP_ENV: test
           DB_ENGINE: sqlite
-        run: pytest backend/tests -k "not live_crawl" -v
+        run: |
+          mkdir -p reports
+          pytest backend/tests -k "not live_crawl" \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=html:reports/htmlcov \
+            --cov-report=xml:reports/coverage.xml \
+            --html=reports/pytest-report.html \
+            --self-contained-html \
+            --alluredir=reports/allure-results \
+            --junitxml=reports/junit.xml \
+            -v
+
+      - name: Upload Backend QA Reports (Coverage, HTML, Allure, JUnit)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-qa-reports
+          path: reports/
+          retention-days: 14
 
   frontend-ci:
     name: Frontend (Node 22 + TypeScript + Vite Build)
@@ -77,3 +96,112 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  api-newman-ci:
+    name: API Tests (Postman / Newman)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install lightweight API server dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt uvicorn
+
+      - name: Start FastAPI test server and run Newman suite
+        env:
+          PYTHONPATH: backend
+          APP_ENV: test
+          DB_ENGINE: sqlite
+          ADMIN_TOKEN: admin123
+          RETRIEVAL_MODE: legacy
+          DATA_DIR: /tmp/legalvn_newman_data
+        run: |
+          mkdir -p reports "$DATA_DIR"
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          API_PID=$!
+          trap "kill $API_PID || true" EXIT
+          curl -fsS --retry 25 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/api/health
+          npx --yes newman run tests/postman/LegalVN.postman_collection.json \
+            -e tests/postman/LegalVN.local.postman_environment.json \
+            --reporters "cli,junit" \
+            --reporter-junit-export reports/newman-junit.xml
+
+      - name: Upload Newman API Test Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-api-report
+          path: reports/newman-junit.xml
+          retention-days: 14
+
+  e2e-playwright-ci:
+    name: UI E2E (Playwright TypeScript + POM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend & frontend dependencies + Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt uvicorn
+          cd frontend && npm ci && npx playwright install chromium --with-deps
+
+      - name: Start fullstack test servers and run Playwright E2E
+        env:
+          PYTHONPATH: backend
+          APP_ENV: test
+          DB_ENGINE: sqlite
+          ADMIN_TOKEN: admin123
+          RETRIEVAL_MODE: legacy
+          DATA_DIR: /tmp/legalvn_e2e_data
+        run: |
+          mkdir -p "$DATA_DIR"
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          API_PID=$!
+          (cd frontend && npx vite --host 127.0.0.1 --port 5173) &
+          WEB_PID=$!
+          trap "kill $API_PID $WEB_PID || true" EXIT
+          curl -fsS --retry 25 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/api/health
+          curl -fsS --retry 25 --retry-connrefused --retry-delay 1 http://127.0.0.1:5173
+          cd frontend && npx playwright test
+
+      - name: Upload Playwright HTML Report & Traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 14

@@ -464,3 +464,107 @@ def test_serverless_sql_search_synonym_and_ranking(monkeypatch, tmp_path):
         assert "Điều 41" in hits[0]["citation"]
     finally:
         db.close()
+
+
+def test_recent_laws_fast_path_table_dates_and_flow(tmp_path):
+    import json as _json
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.database import Base
+    from app.models.db_models import Chunk, Document, DocumentRelation, LegalNode
+    from app.services.rag_service import (
+        _build_llm_context,
+        _detect_recent_laws_query,
+        stream_rag_answer,
+    )
+
+    assert _detect_recent_laws_query("các luật mới cập nhật gần đây") is not None
+    assert _detect_recent_laws_query("Theo luật mới mức phạt vượt đèn đỏ là bao nhiêu?") is None
+
+    eng = create_engine(f"sqlite:///{(tmp_path / 'recent.db').as_posix()}")
+    Base.metadata.create_all(bind=eng)
+    Sess = sessionmaker(bind=eng)
+    db = Sess()
+    try:
+        d1 = Document(
+            so_hieu="16/2026/QH16",
+            ten="Luật Hòa giải ở cơ sở (sửa đổi)",
+            loai_van_ban="Luật",
+            co_quan_ban_hanh="Quốc hội",
+            ngay_ban_hanh="24/08/2026",
+            ngay_hieu_luc="01/03/2027",
+            nam=2026,
+            tinh_trang_hieu_luc="Chưa có hiệu lực",
+            linh_vuc="Hành chính & Tố tụng",
+            nguon="vbpl",
+            url="https://vbpl.vn/16-2026",
+            total_articles=33,
+        )
+        d2 = Document(
+            so_hieu="31/2024/QH15",
+            ten="Luật Đất đai 2024",
+            loai_van_ban="Luật",
+            co_quan_ban_hanh="Quốc hội",
+            ngay_ban_hanh="18/01/2024",
+            ngay_hieu_luc="01/08/2024",
+            nam=2024,
+            tinh_trang_hieu_luc="Còn hiệu lực",
+            linh_vuc="Đất đai",
+            nguon="vbpl",
+            url="https://vbpl.vn/31-2024",
+            total_articles=260,
+        )
+        db.add_all([d1, d2])
+        db.flush()
+        db.add(Chunk(document_id=d1.id, citation="Điều 1 — Luật 16/2026/QH16", content="Phạm vi điều chỉnh hòa giải."))
+        db.add(
+            LegalNode(
+                document_id=d1.id,
+                level="dieu",
+                so_thu_tu="1",
+                tieu_de="Phạm vi điều chỉnh",
+                noi_dung="Luật này quy định nguyên tắc, chính sách về hòa giải ở cơ sở trên phạm vi toàn quốc.",
+                thu_tu=1,
+            )
+        )
+        db.add(
+            DocumentRelation(
+                source_document_id=d1.id,
+                source_so_hieu="16/2026/QH16",
+                source_ten=d1.ten,
+                target_so_hieu="35/2013/QH13",
+                target_ten="Luật Hòa giải ở cơ sở 2013",
+                relation_type="replaces",
+                source="rule",
+                confidence=1.0,
+            )
+        )
+        db.commit()
+
+        events = []
+        for raw in stream_rag_answer(db, "các luật mới cập nhật gần đây"):
+            if raw.startswith("data: "):
+                events.append(_json.loads(raw[6:]))
+
+        meta_ev = next(e for e in events if e.get("type") == "meta")
+        token_text = "".join(e.get("text", "") for e in events if e.get("type") == "token")
+        verif_ev = next(e for e in events if e.get("type") == "verification")
+
+        assert meta_ev["mode"] == "recent_laws_fast"
+        assert meta_ev["retrieval_mode"] == "recent_laws_sql_fast"
+        assert "| STT | Tên văn bản | Số hiệu | Ngày ban hành | Ngày hiệu lực | Tình trạng |" in token_text
+        assert "Tóm tắt nội dung & các thay đổi chính" in token_text
+        assert "nguyên tắc, chính sách về hòa giải" in token_text
+        assert "Thay thế Luật Hòa giải ở cơ sở 2013" in token_text
+        assert "`16/2026/QH16`" not in token_text
+        assert "24/08/2026" in token_text
+        assert "01/03/2027" in token_text
+        assert "```flow" in token_text
+        assert verif_ev["verification"]["status"] == "verified"
+        assert verif_ev["verification"]["warnings"] == []
+
+        ctx = _build_llm_context(meta_ev["citations"], [])
+        assert "Ban hành: 24/08/2026" in ctx
+        assert "Hiệu lực: 01/03/2027" in ctx
+    finally:
+        db.close()

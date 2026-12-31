@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   Calculator,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   FileDiff,
   FileSearch,
   FileSignature,
+  GitBranch,
   HelpCircle,
   Landmark,
   ListChecks,
@@ -250,14 +252,24 @@ function renderHighlightedSpan(rawText: string, keyPrefix: string, isBold = fals
 }
 
 function RenderRichInline({ text }: { text: string; highlightTerms?: string[] }) {
-  // Hỗ trợ cả **bold** lẫn *italic* và vẫn tô màu xanh cho điều khoản & màu nổi bật cho số liệu bên trong!
-  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g)
+  // Hỗ trợ **bold**, *italic* và `code` gọn gàng (không lộ ký tự backtick thô)
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g)
   return (
     <>
       {tokens.map((part, idx) => {
         if (!part) return null
         if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
           return <span key={idx}>{renderHighlightedSpan(part.slice(2, -2), `b_${idx}`, true)}</span>
+        }
+        if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+          return (
+            <span
+              key={idx}
+              className="font-mono font-semibold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded text-[0.92em]"
+            >
+              {part.slice(1, -1)}
+            </span>
+          )
         }
         if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
           const inner = part.slice(1, -1)
@@ -308,9 +320,28 @@ function parseStructuredAnswer(text: string): ParsedAnswer {
   }
   const lines = text.split('\n')
   let section: 'none' | 'summary' | 'details' | 'practicalNotes' | 'nextSteps' | 'clarifying' | 'followups' = 'none'
+  let inFence = false
 
   for (const raw of lines) {
     const line = raw.trim()
+
+    if (line.startsWith('```')) {
+      inFence = !inFence
+      if (section === 'summary') {
+        result.details.push(line)
+      } else {
+        result.details.push(line)
+      }
+      continue
+    }
+
+    if (inFence) {
+      if (line) {
+        result.details.push(line)
+      }
+      continue
+    }
+
     if (!line || line === '---') continue
 
     if (line.startsWith('> ')) {
@@ -367,6 +398,125 @@ function parseStructuredAnswer(text: string): ParsedAnswer {
   return result
 }
 
+type RichBlock =
+  | { kind: 'table'; headers: string[]; rows: string[][] }
+  | { kind: 'flow'; title: string; steps: { label: string; detail: string }[] }
+  | { kind: 'lines'; lines: string[] }
+
+function parseTableRowCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  return trimmed.split('|').map((c) => c.trim())
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(line.trim())
+}
+
+function parseFlowBlock(rawLines: string[]): { title: string; steps: { label: string; detail: string }[] } {
+  const cleaned = rawLines
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(?:flowchart|graph)\s+(?:TD|LR|TB|RL)/i.test(l))
+
+  let title = 'Sơ đồ quy trình'
+  const stepLines: string[] = []
+  cleaned.forEach((ln, idx) => {
+    const hasSep = ln.includes('|') || ln.includes('-->') || ln.includes('->')
+    if (idx === 0 && !hasSep && !/^bước\s+\d+/i.test(ln)) {
+      title = ln.replace(/^#+\s*/, '').replace(/\*\*/g, '')
+    } else {
+      stepLines.push(ln)
+    }
+  })
+
+  const steps: { label: string; detail: string }[] = []
+  for (const sl of stepLines) {
+    if (sl.includes('|')) {
+      const [left, ...rest] = sl.split('|')
+      steps.push({ label: left.trim(), detail: rest.join('|').trim() })
+    } else if (sl.includes('-->') || sl.includes('->')) {
+      const arrowParts = sl.split(/--+>|->/).map((p) =>
+        p
+          .replace(/^[A-Za-z0-9_]+\s*\["?/, '')
+          .replace(/"?\]$/, '')
+          .trim(),
+      )
+      for (const ap of arrowParts) {
+        if (ap && !steps.some((s) => s.label === ap)) {
+          steps.push({ label: ap, detail: '' })
+        }
+      }
+    } else {
+      steps.push({ label: sl, detail: '' })
+    }
+  }
+  return { title, steps }
+}
+
+function parseRichBlocks(lines: string[]): RichBlock[] {
+  const blocks: RichBlock[] = []
+  let textBuf: string[] = []
+  let i = 0
+
+  const flushText = () => {
+    if (textBuf.length > 0) {
+      blocks.push({ kind: 'lines', lines: textBuf })
+      textBuf = []
+    }
+  }
+
+  while (i < lines.length) {
+    const cur = lines[i].trim()
+
+    // 1. Fenced flowchart / diagram block
+    if (/^```(?:flow|diagram|mermaid)/i.test(cur)) {
+      flushText()
+      i += 1
+      const flowLines: string[] = []
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        flowLines.push(lines[i])
+        i += 1
+      }
+      if (i < lines.length && lines[i].trim().startsWith('```')) i += 1
+      const parsedFlow = parseFlowBlock(flowLines)
+      if (parsedFlow.steps.length > 0) {
+        blocks.push({ kind: 'flow', ...parsedFlow })
+      }
+      continue
+    }
+
+    // Ignore unknown opening/closing fence markers gracefully
+    if (cur.startsWith('```')) {
+      i += 1
+      continue
+    }
+
+    // 2. Markdown table block
+    if (cur.startsWith('|') && cur.includes('|', 1)) {
+      const tblLines: string[] = []
+      let j = i
+      while (j < lines.length && lines[j].trim().startsWith('|')) {
+        tblLines.push(lines[j].trim())
+        j += 1
+      }
+      if (tblLines.length >= 2) {
+        flushText()
+        const nonSep = tblLines.filter((tl) => !isTableSeparatorLine(tl))
+        const headers = parseTableRowCells(nonSep[0] || tblLines[0])
+        const rows = nonSep.slice(1).map(parseTableRowCells)
+        blocks.push({ kind: 'table', headers, rows })
+        i = j
+        continue
+      }
+    }
+
+    textBuf.push(lines[i])
+    i += 1
+  }
+
+  flushText()
+  return blocks
+}
+
 function FormattedAnswer({
   text,
   matchTerms = [],
@@ -388,7 +538,7 @@ function FormattedAnswer({
   const hasStructured =
     parsed.summary.length > 0 || parsed.clarifying.length > 0 || parsed.followups.length > 0
 
-  const renderLines = (lines: string[]) => {
+  const renderTextLines = (lines: string[], keyOffset = 0) => {
     let inSubGroup = false
     return (
       <div className="space-y-2 text-[15.5px] leading-[1.7] text-slate-800">
@@ -399,7 +549,7 @@ function FormattedAnswer({
             inSubGroup = false
             return (
               <div
-                key={i}
+                key={`${keyOffset}-${i}`}
                 className="pt-2.5 pb-1 font-bold text-[15.5px] text-slate-900 border-b border-slate-100"
               >
                 <RenderRichInline text={line} highlightTerms={matchTerms} />
@@ -415,7 +565,7 @@ function FormattedAnswer({
             if (isSubHeadingOnly) {
               inSubGroup = true
               return (
-                <div key={i} className="pl-4 pt-1.5 font-semibold text-[15px] text-slate-900">
+                <div key={`${keyOffset}-${i}`} className="pl-4 pt-1.5 font-semibold text-[15px] text-slate-900">
                   <RenderRichInline text={content} highlightTerms={matchTerms} />
                 </div>
               )
@@ -423,7 +573,7 @@ function FormattedAnswer({
             // 3) Mục list thật sự -> thụt lề rõ ràng so với text thường (pl-5 hoặc pl-9 nếu dưới sub-heading)
             return (
               <div
-                key={i}
+                key={`${keyOffset}-${i}`}
                 className={`flex items-start gap-2.5 ${inSubGroup ? 'pl-9' : 'pl-5'}`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-600 mt-2.5 shrink-0" />
@@ -436,10 +586,91 @@ function FormattedAnswer({
 
           inSubGroup = false
           return (
-            <p key={i} className="text-slate-800">
+            <p key={`${keyOffset}-${i}`} className="text-slate-800">
               <RenderRichInline text={line} highlightTerms={matchTerms} />
             </p>
           )
+        })}
+      </div>
+    )
+  }
+
+  const renderLines = (lines: string[]) => {
+    const blocks = parseRichBlocks(lines)
+    return (
+      <div className="space-y-3.5">
+        {blocks.map((blk, bIdx) => {
+          if (blk.kind === 'table') {
+            return (
+              <div
+                key={`tbl-${bIdx}`}
+                className="my-2 overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"
+              >
+                <table className="w-full text-left border-collapse text-[13.5px]">
+                  <thead>
+                    <tr className="bg-slate-100/95 border-b border-slate-200 text-slate-900">
+                      {blk.headers.map((h, hIdx) => (
+                        <th key={hIdx} className="px-3.5 py-2.5 font-bold whitespace-nowrap">
+                          <RenderRichInline text={h} highlightTerms={matchTerms} />
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {blk.rows.map((row, rIdx) => (
+                      <tr key={rIdx} className="hover:bg-blue-50/35 transition-colors">
+                        {blk.headers.map((_, cIdx) => (
+                          <td key={cIdx} className="px-3.5 py-2.5 text-slate-800 align-top">
+                            <RenderRichInline text={row[cIdx] || ''} highlightTerms={matchTerms} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          }
+
+          if (blk.kind === 'flow') {
+            return (
+              <div
+                key={`flow-${bIdx}`}
+                className="my-2 rounded-xl border border-blue-200/80 bg-gradient-to-br from-slate-50 via-blue-50/40 to-indigo-50/30 p-4 shadow-sm"
+              >
+                <div className="flex items-center gap-2 text-[12.5px] font-bold uppercase tracking-wide text-blue-900 mb-3">
+                  <GitBranch className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>{blk.title}</span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+                  {blk.steps.map((st, sIdx) => (
+                    <div key={sIdx} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="rounded-xl bg-white border border-slate-200/90 px-3.5 py-2.5 shadow-sm min-w-[175px] max-w-[260px]">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-bold shrink-0">
+                            {sIdx + 1}
+                          </span>
+                          <span className="font-bold text-[13px] text-slate-900 leading-snug">
+                            <RenderRichInline text={st.label.replace(/^Bước\s+\d+:\s*/i, '')} />
+                          </span>
+                        </div>
+                        {st.detail && (
+                          <p className="text-[12.5px] text-slate-600 mt-1.5 leading-relaxed">
+                            <RenderRichInline text={st.detail} highlightTerms={matchTerms} />
+                          </p>
+                        )}
+                      </div>
+                      {sIdx < blk.steps.length - 1 && (
+                        <ArrowRight className="w-4 h-4 text-blue-500 shrink-0 self-center rotate-90 sm:rotate-0" />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          }
+
+          return <div key={`lines-${bIdx}`}>{renderTextLines(blk.lines, bIdx)}</div>
         })}
       </div>
     )
@@ -1245,11 +1476,13 @@ export default function ChatPage() {
                             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 text-blue-100">
                               {m.mode === 'calculator_fast'
                                 ? 'Tính toán Pháp lý nhanh'
-                                : m.mode === 'gemini'
-                                  ? 'Gemini Legal RAG'
-                                  : m.mode === 'claude'
-                                    ? 'Claude RAG'
-                                    : 'Trích xuất căn cứ trực tiếp'}
+                                : m.mode === 'recent_laws_fast'
+                                  ? 'Tra cứu nhanh CSDL'
+                                  : m.mode === 'gemini'
+                                    ? 'Gemini Legal RAG'
+                                    : m.mode === 'claude'
+                                      ? 'Claude RAG'
+                                      : 'Trích xuất căn cứ trực tiếp'}
                             </span>
                           </div>
                         </div>
@@ -1359,6 +1592,7 @@ export default function ChatPage() {
                               }
                             }
                             const groupedDocs = Array.from(groupedMap.values())
+                            const totalHighlightedArticles = m.citations.filter((c) => Boolean(c.dieu_so)).length
                             const showAllCit = Boolean(expandedCitations[m.id])
                             const visibleGroups = showAllCit ? groupedDocs : groupedDocs.slice(0, 2)
                             const hiddenCount = groupedDocs.length - visibleGroups.length
@@ -1367,10 +1601,14 @@ export default function ChatPage() {
                                 <div className="flex items-center justify-between mb-3">
                                   <div className="flex items-center gap-2 text-[13.5px] font-bold uppercase tracking-wide text-slate-800">
                                     <Landmark className="w-4 h-4 text-blue-700" />
-                                    Căn cứ pháp lý trích dẫn ({groupedDocs.length} văn bản • {m.citations.length} điều khoản)
+                                    {totalHighlightedArticles > 0
+                                      ? `Căn cứ pháp lý trích dẫn (${groupedDocs.length} văn bản • ${totalHighlightedArticles} điều khoản)`
+                                      : `Văn bản pháp lý liên quan (${groupedDocs.length} văn bản)`}
                                   </div>
                                   <span className="text-xs text-slate-500 hidden sm:inline">
-                                    Bấm vào từng Điều để mở PDF & nhảy đúng vị trí highlight
+                                    {totalHighlightedArticles > 0
+                                      ? 'Bấm vào từng Điều để mở PDF & nhảy đúng vị trí highlight'
+                                      : 'Bấm vào văn bản để xem toàn văn & ngày hiệu lực'}
                                   </span>
                                 </div>
 
@@ -1394,9 +1632,24 @@ export default function ChatPage() {
                                           <div className="font-bold text-[15px] text-slate-900 mt-2 leading-snug">
                                             {g.document_name}
                                           </div>
+                                          {(primaryCit?.ngay_ban_hanh || primaryCit?.ngay_hieu_luc) && (
+                                            <div className="mt-1.5 flex items-center flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-slate-500">
+                                              <span className="inline-flex items-center gap-1">
+                                                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                                                {primaryCit.ngay_ban_hanh ? `Ban hành: ${primaryCit.ngay_ban_hanh}` : ''}
+                                              </span>
+                                              {primaryCit.ngay_hieu_luc && (
+                                                <span>• Hiệu lực: {primaryCit.ngay_hieu_luc}</span>
+                                              )}
+                                            </div>
+                                          )}
 
-                                          {/* Toàn bộ các Điều khoản được trích dẫn trong văn bản này — đồng nhất 100% với highlight trong PDF! */}
-                                          {g.items.length > 0 && (
+                                          {/* Toàn bộ các Điều khoản được trích dẫn trong văn bản này (hoặc tóm tắt nhanh nếu chưa có Điều highlight) */}
+                                          {g.items.some(
+                                            (cit) =>
+                                              Boolean(cit.dieu_so) ||
+                                              Boolean(cit.key_excerpt && !cit.key_excerpt.startsWith('Ban hành:')),
+                                          ) && (
                                             <div className="mt-2.5 space-y-1.5">
                                               {g.items.map((cit) => (
                                                 <button
@@ -1411,7 +1664,7 @@ export default function ChatPage() {
                                                         Điều {cit.dieu_so}
                                                       </span>
                                                     )}
-                                                    <span className="text-[13px] text-slate-700 line-clamp-1">
+                                                    <span className="text-[13px] text-slate-700 line-clamp-2">
                                                       {cit.key_excerpt || cit.snippet}
                                                     </span>
                                                   </div>
@@ -1428,7 +1681,9 @@ export default function ChatPage() {
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 font-semibold text-[13px] transition shadow-sm"
                                           >
                                             <FileSearch className="w-4 h-4" />
-                                            Mở văn bản ({g.articles.length || g.items.length} đoạn highlight)
+                                            {g.articles.length > 0
+                                              ? `Mở văn bản (${g.articles.length} đoạn highlight)`
+                                              : 'Mở xem văn bản'}
                                           </button>
                                           {g.url && (
                                             <a
