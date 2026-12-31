@@ -273,3 +273,7 @@ reports/
 allure-results/
 frontend/playwright-report/
 frontend/test-results/
+chatbox_e2e_300_report.html
+
+# Personal / Separate Project Plans (not part of LegalVN repo)
+PLAN_CI_VERIFICATION_ENGINE.md

@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     db_pool_recycle: int = 1800
     db_echo: bool = False
 
+    # Redis Cache (tăng tốc RAG Answer Cache & Document Metadata Cache)
+    enable_redis_cache: bool = True
+    redis_url: str = "redis://localhost:6379/0"
+    redis_cache_ttl_seconds: int = 86400
+
     # Google OAuth & JWT (chỉ hỗ trợ đăng nhập bằng Google)
     auth_google_client_id: str = ""
     auth_google_client_secret: str = ""
